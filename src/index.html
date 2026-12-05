@@ -126,6 +126,7 @@
     cursor: pointer;
     transition: border-color var(--transition-fast), background var(--transition-fast);
   }
+  @media (pointer: coarse) { button, select { font-size: 16px; letter-spacing: 0.02em; } }   /* under 16px, iOS zooms in on a tapped select and stays zoomed */
   select option { background: var(--glass-bg-solid); color: var(--color-text-primary); }
   button:hover, select:hover { border-color: var(--color-accent-border); background: var(--color-bg-hover); }
   button:focus-visible, select:focus-visible { outline: none; border-color: var(--color-accent); box-shadow: 0 0 0 2px var(--color-accent-subtle), 0 0 12px var(--color-accent-glow); }
@@ -148,7 +149,7 @@
   .topbar__brand { font-family: var(--font-display); font-weight: 700; font-size: 12px; letter-spacing: 0.18em; color: var(--color-accent); text-shadow: 0 0 12px var(--color-accent-glow); white-space: nowrap; }
   .topbar__header { display: flex; align-items: center; gap: var(--space-1); min-width: 0; flex: 1; justify-content: center; }
   .topbar__header select { min-width: 0; max-width: 34vw; text-overflow: ellipsis; }
-  .topbar__header .is-version { color: var(--color-accent); }
+  .topbar__header .is-version { color: var(--color-accent); flex: none; max-width: none; padding: 0 8px; }
   .topbar__dot { color: var(--color-accent); font-family: var(--font-display); }
   .topbar__actions { display: flex; gap: var(--space-1); }
   .is-crawling .topbar.is-dimmed { opacity: 0; pointer-events: none; }
@@ -172,7 +173,7 @@
   /* 6. Crawl: the chapter scrolls up and away into the stars */
   .crawl { position: absolute; inset: 0; overflow: hidden; perspective: var(--crawl-perspective); perspective-origin: 50% 0%;
     -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black var(--crawl-fade)); mask-image: linear-gradient(to bottom, transparent 0%, black var(--crawl-fade));
-    touch-action: none; cursor: grab; }
+    touch-action: none; cursor: grab; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   .crawl-host { position: relative; flex: 1; min-height: 0; }
   .crawl__plane { position: absolute; left: 50%; top: 0; bottom: 0; width: var(--crawl-width); transform-origin: 50% 100%; transform: translateX(-50%) rotateX(var(--crawl-tilt)); }
   .crawl__text { position: absolute; top: 0; left: 0; right: 0; will-change: transform; color: var(--color-scripture); font-family: var(--font-ui); font-weight: 800; font-style: italic; font-size: var(--crawl-size); line-height: var(--crawl-line); text-align: center; text-transform: uppercase; }
@@ -588,8 +589,9 @@
     /* =========================================================================
        MODULE: crawlView
        The chapter rises up the screen and recedes into the stars.
-       Touch and mouse drag to scrub; a tap (or Space) plays and pauses;
-       holding still on a verse highlights it.
+       Touch and mouse drag to scrub; a tap (or Space) pauses; once paused,
+       a tap on a verse highlights it and a tap on the stars plays.
+       Holding still on a verse highlights it at any time.
        Pen is treated like touch here: it scrubs and taps, never draws.
        ======================================================================= */
 
@@ -637,15 +639,29 @@
 
       /* ---- input: pointerType is checked; every kind scrubs, none draws ---- */
 
+      function _verseAt(x, y) {
+        const point = document.elementFromPoint(x, y);
+        return point ? point.closest('.crawl__verse') : null;
+      }
+
+      function _toggleVerse(verse) {
+        verse.classList.toggle('is-highlighted', _session.onToggleHighlight(Number(verse.dataset.verse)));
+      }
+
       /** Holding still on a verse toggles its highlight; the release then does not play or pause. */
       function _onHold(drag) {
         drag.holdTimer = null;
-        if (drag.travel >= CRAWL_TAP_SLOP_PX) return;
-        const point = document.elementFromPoint(drag.startX, drag.startY);
-        const verse = point ? point.closest('.crawl__verse') : null;
+        const verse = drag.travel < CRAWL_TAP_SLOP_PX ? _verseAt(drag.startX, drag.startY) : null;
         if (!verse) return;
         drag.didHold = true;
-        verse.classList.toggle('is-highlighted', _session.onToggleHighlight(Number(verse.dataset.verse)));
+        _toggleVerse(verse);
+      }
+
+      /** Playing: a tap pauses. Paused: a tap on a verse highlights it, a tap on the stars plays. */
+      function _onTap(x, y) {
+        const verse = _session.isPlaying ? null : _verseAt(x, y);
+        if (verse) _toggleVerse(verse);
+        else _setPlaying(!_session.isPlaying);
       }
 
       function _onPointerDown(event) {
@@ -673,7 +689,7 @@
         if (!drag || drag.pointerId !== event.pointerId) return;
         _session.drag = null;
         clearTimeout(drag.holdTimer);
-        if (drag.travel < CRAWL_TAP_SLOP_PX && !drag.didHold) _setPlaying(!_session.isPlaying);
+        if (event.type === 'pointerup' && drag.travel < CRAWL_TAP_SLOP_PX && !drag.didHold) _onTap(drag.startX, drag.startY);
       }
 
       function _onWheel(event) {
@@ -770,7 +786,7 @@
       function open() {
         const state = store.get();
         showDialog('SETTINGS', _sizeRow(state), _continueRow(state),
-          el('p', { class: 'dialog__note', text: 'Highlight: tap a verse while reading, or hold one in the crawl. Tap the crawl to pause or play; drag to scrub.' }),
+          el('p', { class: 'dialog__note', text: 'Highlight: tap a verse while reading. In the crawl, tap to pause, then tap a verse (or hold one any time). Tap the stars to play again; drag to scrub.' }),
           el('div', { class: 'dialog__row' }, el('span', { text: 'TRANSLATIONS' }),
             VERSIONS.map(version => el('p', { class: 'dialog__note', text: version.credit }))),
           el('p', { class: 'dialog__note', text: 'Fonts: Orbitron and Exo 2, SIL Open Font License 1.1. Everything is inside this one file and works offline.' }));
