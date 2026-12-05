@@ -1,0 +1,812 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>ProtoBible</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <meta name="theme-color" content="#07070b">
+
+  <style>
+  /* ==========================================================================
+     ProtoBible: stylesheet (same tokens and glass look as ProtoPad)
+     Sections: 0 fonts · 1 tokens · 2 base · 3 controls · 4 top bar
+               5 reader · 6 crawl · 7 dialog · 8 motion
+     ========================================================================== */
+
+  /* 0. Fonts (SIL Open Font License 1.1, embedded so the app works offline) */
+  /*@FONTS@*/
+
+  /* 1. Tokens
+     All colors, sizes and motion values live here and only here. */
+  :root {
+    /* UI hue clock: colorClock advances --ui-hue; every accent follows it. */
+    --ui-hue:       280;
+    --ui-lightness: 0.78;
+    --ui-chroma:    0.16;
+    --ui-color: oklch(var(--ui-lightness) var(--ui-chroma) var(--ui-hue));
+
+    --color-bg:              #07070b;
+    --color-bg-hover:        rgba(255, 255, 255, 0.08);
+    --color-text-primary:    #f0f0f4;
+    --color-text-secondary:  #a3a3b5;
+    --color-text-inverse:    #0b0b12;
+    --color-scripture:       #ffffff;
+    --color-star:            200, 210, 255;
+
+    --color-accent:          var(--ui-color);
+    --color-accent-subtle:   color-mix(in srgb, var(--ui-color) 14%, transparent);
+    --color-accent-border:   color-mix(in srgb, var(--ui-color) 40%, transparent);
+    --color-accent-glow:     color-mix(in srgb, var(--ui-color) 55%, transparent);
+    --color-selection:       color-mix(in srgb, var(--ui-color) 35%, transparent);
+
+    --glass-bg:              rgba(32, 32, 46, 0.52);
+    --glass-bg-strong:       rgba(22, 22, 32, 0.70);
+    --glass-bg-solid:        rgba(14, 14, 22, 0.94);
+    --glass-bg-control:      rgba(255, 255, 255, 0.07);
+    --glass-border:          rgba(255, 255, 255, 0.13);
+    --glass-highlight:       inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    --glass-shadow:          0 8px 32px rgba(0, 0, 0, 0.45);
+    --glass-blur:            blur(28px) saturate(160%);
+
+    --space-1:  4px;
+    --space-2:  8px;
+    --space-3: 12px;
+    --space-4: 16px;
+    --space-5: 24px;
+    --space-6: 32px;
+
+    --topbar-height:   48px;
+    --control-height:  34px;
+    --reader-width:    720px;
+    --radius:           6px;
+    --radius-lg:       12px;
+
+    --font-display: "Orbitron", "Eurostile", sans-serif;
+    --font-ui:      "Exo 2", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --font-size-xs: 11px;
+    --font-size-sm: 13px;
+    --font-size-md: 15px;
+    --scripture-size: 20px;            /* reader text; set from settings */
+    --scripture-line: 1.7;
+
+    /* Crawl: perspective text receding into the stars */
+    --crawl-perspective: 300px;
+    --crawl-tilt:        30deg;
+    --crawl-width:       min(92vw, 760px);
+    --crawl-size:        clamp(26px, 6.4vw, 54px);
+    --crawl-line:        1.32;
+    --crawl-fade:        30%;          /* top of the screen where text dissolves */
+
+    --transition-fast:   120ms ease;
+    --transition-slow:   600ms ease;
+
+    --z-stars:  0;
+    --z-view:   1;
+    --z-topbar: 30;
+    --z-modal: 100;
+  }
+
+  /* 2. Base */
+  *, *::before, *::after { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  html { scrollbar-color: var(--color-accent-border) transparent; }
+  body {
+    background: var(--color-bg);
+    color: var(--color-text-primary);
+    font-family: var(--font-ui);
+    font-size: var(--font-size-md);
+    accent-color: var(--color-accent);
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  ::selection { background: var(--color-selection); }
+  #starfield { position: fixed; inset: 0; z-index: var(--z-stars); pointer-events: none; }
+  #app { position: relative; z-index: var(--z-view); display: flex; flex-direction: column; height: 100dvh; }
+  .icon { width: 1em; height: 1em; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+
+  /* 3. Controls: translucent glass, accent on hover and focus */
+  button, select, input[type="range"] { touch-action: manipulation; }
+  button, select {
+    -webkit-appearance: none; appearance: none;
+    height: var(--control-height); padding: 0 10px;
+    border: 1px solid var(--glass-border); border-radius: var(--radius);
+    background: var(--glass-bg-control); box-shadow: var(--glass-highlight);
+    color: var(--color-text-primary);
+    font-family: var(--font-display); font-size: 10px; letter-spacing: 0.08em;
+    cursor: pointer;
+    transition: border-color var(--transition-fast), background var(--transition-fast);
+  }
+  select option { background: var(--glass-bg-solid); color: var(--color-text-primary); }
+  button:hover, select:hover { border-color: var(--color-accent-border); background: var(--color-bg-hover); }
+  button:focus-visible, select:focus-visible { outline: none; border-color: var(--color-accent); box-shadow: 0 0 0 2px var(--color-accent-subtle), 0 0 12px var(--color-accent-glow); }
+  button.is-on { background: var(--color-accent); border-color: var(--color-accent); color: var(--color-text-inverse); box-shadow: 0 0 14px var(--color-accent-glow); }
+  button.is-ghost { background: transparent; border-color: transparent; box-shadow: none; }
+  .icon-btn { width: var(--control-height); padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+  .icon-btn .icon { font-size: 18px; }
+
+  /* 4. Top bar: brand, then the version · book · chapter header */
+  .topbar {
+    position: relative; z-index: var(--z-topbar);
+    display: flex; align-items: center; gap: var(--space-2);
+    min-height: var(--topbar-height);
+    padding: max(var(--space-2), env(safe-area-inset-top)) max(var(--space-3), env(safe-area-inset-right)) var(--space-2) max(var(--space-3), env(safe-area-inset-left));
+    background: var(--glass-bg-strong);
+    backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
+    border-bottom: 1px solid var(--glass-border);
+    transition: opacity var(--transition-slow);
+  }
+  .topbar__brand { font-family: var(--font-display); font-weight: 700; font-size: 12px; letter-spacing: 0.18em; color: var(--color-accent); text-shadow: 0 0 12px var(--color-accent-glow); white-space: nowrap; }
+  .topbar__header { display: flex; align-items: center; gap: var(--space-1); min-width: 0; flex: 1; justify-content: center; }
+  .topbar__header select { min-width: 0; max-width: 34vw; text-overflow: ellipsis; }
+  .topbar__header .is-version { color: var(--color-accent); }
+  .topbar__dot { color: var(--color-accent); font-family: var(--font-display); }
+  .topbar__actions { display: flex; gap: var(--space-1); }
+  .is-crawling .topbar.is-dimmed { opacity: 0.12; }
+  @media (max-width: 560px) { .topbar__brand { display: none; } }
+
+  /* 5. Reader: white scripture, words of Jesus in the hue-clock color */
+  .reader { flex: 1; overflow-y: auto; overscroll-behavior: contain; }
+  .reader__page { max-width: var(--reader-width); margin: 0 auto; padding: var(--space-6) var(--space-4) calc(var(--space-6) * 3); }
+  .reader__title { margin: 0 0 var(--space-5); text-align: center; font-family: var(--font-display); font-weight: 700; letter-spacing: 0.14em; }
+  .reader__book { display: block; font-size: var(--font-size-sm); color: var(--color-accent); letter-spacing: 0.3em; }
+  .reader__chapter { display: block; margin-top: var(--space-2); font-size: 44px; color: var(--color-scripture); }
+  .reader__text { margin: 0; color: var(--color-scripture); font-size: var(--scripture-size); line-height: var(--scripture-line); }
+  .verse-number { font-family: var(--font-display); font-size: 0.5em; vertical-align: super; color: var(--color-text-secondary); margin: 0 0.25em 0 0.15em; }
+  .words-of-jesus { color: var(--color-accent); text-shadow: 0 0 10px var(--color-accent-glow); }
+  .reader__nav { display: flex; justify-content: space-between; gap: var(--space-3); margin-top: var(--space-6); }
+  .reader__credit { margin-top: var(--space-5); font-size: var(--font-size-xs); color: var(--color-text-secondary); text-align: center; }
+
+  /* 6. Crawl: the chapter scrolls up and away into the stars */
+  .crawl { position: absolute; inset: 0; overflow: hidden; perspective: var(--crawl-perspective); perspective-origin: 50% 0%;
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black var(--crawl-fade)); mask-image: linear-gradient(to bottom, transparent 0%, black var(--crawl-fade));
+    touch-action: none; cursor: grab; }
+  .crawl-host { position: relative; flex: 1; min-height: 0; }
+  .crawl__plane { position: absolute; left: 50%; top: 0; bottom: 0; width: var(--crawl-width); transform-origin: 50% 100%; transform: translateX(-50%) rotateX(var(--crawl-tilt)); }
+  .crawl__text { position: absolute; top: 0; left: 0; right: 0; will-change: transform; color: var(--color-scripture); font-family: var(--font-ui); font-weight: 800; font-style: italic; font-size: var(--crawl-size); line-height: var(--crawl-line); text-align: center; text-transform: uppercase; }
+  .crawl__heading { margin: 0 0 1.2em; font-family: var(--font-display); font-style: normal; font-size: 0.8em; letter-spacing: 0.12em; color: var(--color-accent); text-shadow: 0 0 18px var(--color-accent-glow); }
+  .crawl__heading small { display: block; font-size: 0.45em; letter-spacing: 0.4em; color: var(--color-text-secondary); }
+  .crawl__verse { margin: 0 0 0.55em; }
+  .crawl__verse .verse-number { color: var(--color-accent); }
+  .crawl__end { margin-top: 2em; font-family: var(--font-display); font-style: normal; font-size: 0.45em; letter-spacing: 0.3em; color: var(--color-text-secondary); }
+  .crawl-controls {
+    position: absolute; left: 50%; bottom: max(var(--space-4), env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: var(--z-topbar);
+    display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3);
+    background: var(--glass-bg); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
+    border: 1px solid var(--glass-border); border-radius: var(--radius-lg); transition: opacity var(--transition-slow);
+  }
+  .crawl-controls.is-dimmed { opacity: 0.12; }
+  .crawl-controls label { font-family: var(--font-display); font-size: 9px; letter-spacing: 0.12em; color: var(--color-text-secondary); }
+  .crawl-controls input[type="range"] { width: 110px; }
+
+  /* 7. Dialog: settings and about */
+  .dialog { width: min(480px, calc(100vw - 2 * var(--space-4))); max-height: calc(100dvh - 2 * var(--space-4)); padding: 0; border: 1px solid var(--color-accent-border); border-radius: var(--radius-lg); background: var(--glass-bg-solid); color: var(--color-text-primary); box-shadow: var(--glass-shadow); }
+  .dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
+  .dialog__header { display: flex; align-items: center; justify-content: space-between; padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--glass-border); }
+  .dialog__header h2 { margin: 0; font-family: var(--font-display); font-size: var(--font-size-sm); letter-spacing: 0.14em; color: var(--color-accent); }
+  .dialog__body { padding: var(--space-4); display: grid; gap: var(--space-4); }
+  .dialog__row { display: grid; gap: var(--space-2); }
+  .dialog__row > span { font-family: var(--font-display); font-size: 10px; letter-spacing: 0.12em; color: var(--color-text-secondary); }
+  .dialog__note { margin: 0; font-size: var(--font-size-xs); line-height: 1.5; color: var(--color-text-secondary); }
+
+  /* 8. Motion */
+  @media (prefers-reduced-motion: reduce) { .topbar, .crawl-controls { transition: none; } }
+  </style>
+</head>
+<body>
+  <canvas id="starfield" aria-hidden="true"></canvas>
+  <div id="app"></div>
+
+  <script>
+  (() => {
+    'use strict';
+
+    /* =========================================================================
+       MODULE: config
+       Every constant lives here.
+       ======================================================================= */
+
+    const STORAGE_KEY = 'protobible.v1';
+    const JESUS_OPEN = '\u0001';             // markers in the embedded text around words of Jesus
+    const JESUS_CLOSE = '\u0002';
+    const COLOR_CLOCK_PERIOD_MS = 13000;     // one trip around the hue wheel, same as ProtoPad
+    const COLOR_CLOCK_TICK_MS = 50;
+    const STAR_COUNT = 320;
+    const SCRIPTURE_SIZES = Object.freeze([16, 18, 20, 23, 26, 30]);
+    const CRAWL_SPEEDS = Object.freeze({ min: 10, max: 120, step: 5 });   // screen px per second
+    const CRAWL_IDLE_DIM_MS = 2500;          // controls fade out while the crawl plays
+    const CRAWL_TAP_SLOP_PX = 8;             // a drag shorter than this is a tap (play/pause)
+    const DEFAULTS = Object.freeze({ version: 'BSB', book: 'JHN', chapter: 1, mode: 'read', sizeIndex: 2, crawlSpeed: 40, crawlContinues: true, isCrawlPlaying: false });
+    const LIVE_SETTINGS = Object.freeze(['crawlSpeed']);   // applied in place, no re-render
+
+    const VERSIONS = Object.freeze([
+      { id: 'BSB', name: 'Berean Standard Bible', credit: 'Berean Standard Bible (BSB), public domain. Words of Jesus marked by ProtoBible using the World English Bible markup.' },
+      { id: 'WEB', name: 'World English Bible', credit: 'World English Bible (WEB), public domain.' },
+      { id: 'KJV', name: 'King James Version', credit: 'King James Version (KJV), public domain in the United States.' },
+    ]);
+
+    /** Base64 gzip JSON per version, filled in by build/build.py. */
+    const EMBEDDED_TEXT = /*@DATA@*/{};
+
+    /* =========================================================================
+       MODULE: dom
+       ======================================================================= */
+
+    function el(tag, props = {}, ...children) {
+      const node = document.createElement(tag);
+      for (const [key, value] of Object.entries(props)) {
+        if (value === undefined || value === null) continue;
+        if (key === 'class') node.className = value;
+        else if (key === 'text') node.textContent = value;
+        else if (key === 'dataset') Object.assign(node.dataset, value);
+        else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
+        else if (key in node) node[key] = value;
+        else node.setAttribute(key, value);
+      }
+      for (const child of children.flat(Infinity)) {
+        if (child !== null && child !== false && child !== undefined) node.append(child);
+      }
+      return node;
+    }
+
+    const ICON_PATHS = Object.freeze({
+      prev: 'M15 18l-6-6 6-6',
+      next: 'M9 6l6 6-6 6',
+      play: 'M7 5l12 7-12 7z',
+      pause: 'M8 5v14M16 5v14',
+      book: 'M4 5a2 2 0 0 1 2-2h5v17H6a2 2 0 0 0-2 2zM20 5a2 2 0 0 0-2-2h-5v17h5a2 2 0 0 1 2 2z',
+      crawl: 'M9 4h6l4 16H5zM9.5 9h5M8.5 14h7',
+      settings: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z',
+      close: 'M6 6l12 12M18 6L6 18',
+      restart: 'M4 4v6h6M4.5 15a8 8 0 1 0 1.9-8.3L4 10',
+    });
+
+    function svgIcon(name) {
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('class', 'icon');
+      svg.setAttribute('aria-hidden', 'true');
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', ICON_PATHS[name]);
+      svg.append(path);
+      return svg;
+    }
+
+    function iconButton(icon, title, onClick, className = '') {
+      return el('button', { type: 'button', class: `icon-btn is-ghost ${className}`, title, 'aria-label': title, onclick: onClick }, svgIcon(icon));
+    }
+
+    /** Opens a modal that closes on Escape, its close button, or a tap outside it. */
+    function showDialog(title, ...body) {
+      const dialog = el('dialog', { class: 'dialog', 'aria-label': title },
+        el('header', { class: 'dialog__header' }, el('h2', { text: title }), iconButton('close', 'Close', () => dialog.close())),
+        el('div', { class: 'dialog__body' }, body));
+      dialog.addEventListener('close', () => dialog.remove());
+      dialog.addEventListener('pointerdown', (event) => { if (event.target === dialog) dialog.close(); });
+      document.body.append(dialog);
+      dialog.showModal();
+    }
+
+    /* =========================================================================
+       MODULE: store
+       The reading position and preferences, saved to localStorage.
+       ======================================================================= */
+
+    const store = (() => {
+      function _load() {
+        try {
+          const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+          return { ...DEFAULTS, ...(saved && typeof saved === 'object' ? saved : {}) };
+        } catch (error) {
+          console.warn('[store] Saved settings unreadable, using defaults:', error.message);
+          return { ...DEFAULTS };
+        }
+      }
+
+      const _state = _load();
+      const _listeners = new Set();
+
+      function _save() {
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(_state)); }
+        catch (error) { console.warn('[store] Could not save settings:', error.message); }
+      }
+
+      function get() { return { ..._state }; }
+
+      /** Merges changes, saves, and tells every listener once with the keys that changed. */
+      function update(changes) {
+        Object.assign(_state, changes);
+        _save();
+        const changedKeys = Object.keys(changes);
+        _listeners.forEach(listener => listener(get(), changedKeys));
+      }
+
+      function subscribe(listener) { _listeners.add(listener); }
+
+      return Object.freeze({ get, update, subscribe });
+    })();
+
+    /* =========================================================================
+       MODULE: bible
+       Unpacks the embedded translations on first use and answers lookups.
+       A verse is a string; words of Jesus sit between JESUS_OPEN/JESUS_CLOSE.
+       ======================================================================= */
+
+    const bible = (() => {
+      const _cache = new Map();
+
+      async function _unpack(base64) {
+        const bytes = Uint8Array.from(atob(base64), character => character.charCodeAt(0));
+        const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+        return JSON.parse(await new Response(stream).text());
+      }
+
+      /** Resolves with the version's books: [{ id, name, chapters: [[verse]] }]. */
+      function load(versionId) {
+        if (!_cache.has(versionId)) _cache.set(versionId, _unpack(EMBEDDED_TEXT[versionId]));
+        return _cache.get(versionId);
+      }
+
+      const versionOf = (versionId) => VERSIONS.find(version => version.id === versionId) || VERSIONS[0];
+      const bookOf = (books, bookId) => books.find(book => book.id === bookId) || books[0];
+
+      /** Splits a verse into [{ text, isJesus }] runs. */
+      function runsOf(verse) {
+        // Marks always come in open/close pairs, so every odd piece is Jesus speaking.
+        return verse.split(new RegExp(`[${JESUS_OPEN}${JESUS_CLOSE}]`))
+          .map((text, index) => ({ text, isJesus: index % 2 === 1 }))
+          .filter(run => run.text);
+      }
+
+      /** The chapter after (step 1) or before (step -1) this one, across books; null past either end. */
+      function neighbor(books, bookId, chapter, step) {
+        const index = books.findIndex(book => book.id === bookId);
+        const target = chapter + step;
+        if (target >= 1 && target <= books[index].chapters.length) return { book: bookId, chapter: target };
+        const nextBook = books[index + step];
+        if (!nextBook) return null;
+        return { book: nextBook.id, chapter: step > 0 ? 1 : nextBook.chapters.length };
+      }
+
+      return Object.freeze({ load, versionOf, bookOf, runsOf, neighbor });
+    })();
+
+    /* =========================================================================
+       MODULE: scripture
+       Builds verse DOM shared by the reader and the crawl.
+       ======================================================================= */
+
+    const scripture = (() => {
+      function verseNumber(number) { return el('sup', { class: 'verse-number', text: String(number) }); }
+
+      function runs(verse) {
+        return bible.runsOf(verse).map(run => (run.isJesus ? el('span', { class: 'words-of-jesus', text: run.text }) : document.createTextNode(run.text)));
+      }
+
+      /** One verse as inline content: number, then its text runs. */
+      function inlineVerse(verse, number) {
+        return [verseNumber(number), ...runs(verse), document.createTextNode(' ')];
+      }
+
+      return Object.freeze({ verseNumber, runs, inlineVerse });
+    })();
+
+    /* =========================================================================
+       MODULE: colorClock
+       Advances --ui-hue so every accent, including the words of Jesus,
+       shifts color together (the ProtoPad RGB look).
+       ======================================================================= */
+
+    const colorClock = (() => {
+      let _timer = null;
+      function _tick() {
+        const hue = ((performance.now() % COLOR_CLOCK_PERIOD_MS) / COLOR_CLOCK_PERIOD_MS) * 360;
+        document.documentElement.style.setProperty('--ui-hue', hue.toFixed(1));
+      }
+      function start() {
+        if (_timer) return;
+        _tick();
+        _timer = setInterval(_tick, COLOR_CLOCK_TICK_MS);
+      }
+      return Object.freeze({ start });
+    })();
+
+    /* =========================================================================
+       MODULE: starfield
+       Procedural twinkling stars behind everything.
+       ======================================================================= */
+
+    const starfield = (() => {
+      const canvas = document.getElementById('starfield');
+      const context = canvas.getContext('2d');
+      const starColor = getComputedStyle(document.documentElement).getPropertyValue('--color-star').trim();
+      let _stars = [];
+
+      function _resize() {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        _stars = Array.from({ length: STAR_COUNT }, () => ({
+          x: Math.random() * canvas.width, y: Math.random() * canvas.height,
+          radius: Math.random() * 1.4 + 0.3, alpha: Math.random() * 0.6 + 0.3,
+          phase: Math.random() * Math.PI * 2, twinkle: Math.random() * 0.012 + 0.004,
+        }));
+      }
+
+      function _draw() {
+        context.clearRect(0, 0, canvas.width, canvas.height);
+        for (const star of _stars) {
+          star.phase += star.twinkle;
+          context.beginPath();
+          context.arc(star.x, star.y, star.radius, 0, Math.PI * 2);
+          context.fillStyle = `rgba(${starColor}, ${star.alpha * (0.7 + 0.3 * Math.sin(star.phase))})`;
+          context.fill();
+        }
+        requestAnimationFrame(_draw);
+      }
+
+      function start() {
+        _resize();
+        window.addEventListener('resize', _resize);
+        requestAnimationFrame(_draw);
+      }
+
+      return Object.freeze({ start });
+    })();
+
+    /* =========================================================================
+       MODULE: topbar
+       Brand, the version · book · chapter header, and mode buttons.
+       Receives the books it lists; changes go through store.update.
+       ======================================================================= */
+
+    const topbar = (() => {
+      function _select(className, title, options, selected, onChange) {
+        return el('select', { class: className, title, 'aria-label': title, onchange: (event) => onChange(event.target.value) },
+          options.map(([value, label]) => el('option', { value, text: label, selected: value === selected })));
+      }
+
+      function _header(state, books) {
+        const book = bible.bookOf(books, state.book);
+        const chapterNumbers = book.chapters.map((_, index) => [String(index + 1), String(index + 1)]);
+        return el('div', { class: 'topbar__header' },
+          _select('is-version', 'Version', VERSIONS.map(version => [version.id, version.id]), state.version, (version) => store.update({ version })),
+          el('span', { class: 'topbar__dot', text: '·', 'aria-hidden': 'true' }),
+          _select('', 'Book', books.map(entry => [entry.id, entry.name]), book.id, (bookId) => store.update({ book: bookId, chapter: 1 })),
+          el('span', { class: 'topbar__dot', text: '·', 'aria-hidden': 'true' }),
+          _select('', 'Chapter', chapterNumbers, String(state.chapter), (chapter) => store.update({ chapter: Number(chapter) })));
+      }
+
+      /** The whole bar for this state; actions are handed in by the app. */
+      function render(state, books, actions) {
+        return el('header', { class: 'topbar' },
+          el('span', { class: 'topbar__brand', text: 'PROTOBIBLE' }),
+          _header(state, books),
+          el('div', { class: 'topbar__actions' },
+            iconButton(state.mode === 'crawl' ? 'book' : 'crawl', state.mode === 'crawl' ? 'Read' : 'Crawl', actions.toggleMode),
+            iconButton('settings', 'Settings', actions.openSettings)));
+      }
+
+      return Object.freeze({ render });
+    })();
+
+    /* =========================================================================
+       MODULE: readerView
+       A chapter as flowing text. Pure render: data in, DOM out.
+       ======================================================================= */
+
+    const readerView = (() => {
+      function _title(book, chapter) {
+        return el('h1', { class: 'reader__title' },
+          el('span', { class: 'reader__book', text: book.name.toUpperCase() }),
+          el('span', { class: 'reader__chapter', text: String(chapter) }));
+      }
+
+      function _navButton(icon, label, target, onGo) {
+        if (!target) return el('span');
+        return el('button', { type: 'button', onclick: () => onGo(target) }, svgIcon(icon), ` ${label}`);
+      }
+
+      /** Receives the chapter's verses and where prev/next lead. */
+      function render({ book, chapter, verses, version, previous, next, onGo }) {
+        const text = el('p', { class: 'reader__text' }, verses.map((verse, index) => (verse ? scripture.inlineVerse(verse, index + 1) : null)));
+        return el('main', { class: 'reader' },
+          el('article', { class: 'reader__page' },
+            _title(book, chapter), text,
+            el('nav', { class: 'reader__nav' }, _navButton('prev', 'Previous', previous, onGo), _navButton('next', 'Next', next, onGo)),
+            el('p', { class: 'reader__credit', text: version.credit })));
+      }
+
+      return Object.freeze({ render });
+    })();
+
+    /* =========================================================================
+       MODULE: crawlView
+       The chapter rises up the screen and recedes into the stars.
+       Touch and mouse drag to scrub; a tap (or Space) plays and pauses.
+       Pen is treated like touch here: it scrubs and taps, never draws.
+       ======================================================================= */
+
+    const crawlView = (() => {
+      let _session = null;
+
+      function _heading(book, chapter, version) {
+        return el('h2', { class: 'crawl__heading' }, el('small', { text: version.name.toUpperCase() }), `${book.name.toUpperCase()} ${chapter}`);
+      }
+
+      function _text(book, chapter, verses, version) {
+        return el('div', { class: 'crawl__text' },
+          _heading(book, chapter, version),
+          verses.map((verse, index) => (verse ? el('p', { class: 'crawl__verse' }, scripture.verseNumber(index + 1), scripture.runs(verse)) : null)),
+          el('p', { class: 'crawl__end', text: `END OF ${book.name.toUpperCase()} ${chapter}` }));
+      }
+
+      /** Offset where the text starts (just below the screen) and where it has fully left. */
+      function _range(session) {
+        return { start: session.stage.clientHeight, end: -session.text.offsetHeight };
+      }
+
+      function _place(session) {
+        session.text.style.transform = `translateY(${session.offset}px)`;
+      }
+
+      function _frame(now) {
+        const session = _session;
+        if (!session) return;
+        const elapsed = Math.min(0.1, (now - session.lastFrame) / 1000);
+        session.lastFrame = now;
+        if (session.isPlaying && !session.drag) {
+          session.offset -= elapsed * session.speed;
+          if (session.offset <= _range(session).end) { session.isPlaying = false; session.onFinished(); }
+          _place(session);
+        }
+        session.raf = requestAnimationFrame(_frame);
+      }
+
+      function _setPlaying(isPlaying) {
+        if (!_session) return;
+        _session.isPlaying = isPlaying;
+        _session.onPlayingChange(isPlaying);
+      }
+
+      /* ---- input: pointerType is checked; every kind scrubs, none draws ---- */
+
+      function _onPointerDown(event) {
+        if (!['touch', 'pen', 'mouse'].includes(event.pointerType)) return;
+        if (event.pointerType === 'mouse' && event.button !== 0) return;
+        _session.stage.setPointerCapture(event.pointerId);
+        _session.drag = { pointerId: event.pointerId, startY: event.clientY, lastY: event.clientY, travel: 0 };
+      }
+
+      function _onPointerMove(event) {
+        const drag = _session && _session.drag;
+        if (!drag || drag.pointerId !== event.pointerId) return;
+        const delta = event.clientY - drag.lastY;
+        drag.lastY = event.clientY;
+        drag.travel += Math.abs(delta);
+        const range = _range(_session);
+        _session.offset = Math.min(range.start, Math.max(range.end, _session.offset + delta));
+        _place(_session);
+      }
+
+      function _onPointerUp(event) {
+        const drag = _session && _session.drag;
+        if (!drag || drag.pointerId !== event.pointerId) return;
+        _session.drag = null;
+        if (drag.travel < CRAWL_TAP_SLOP_PX) _setPlaying(!_session.isPlaying);
+      }
+
+      function _onWheel(event) {
+        event.preventDefault();
+        const range = _range(_session);
+        _session.offset = Math.min(range.start, Math.max(range.end, _session.offset - event.deltaY));
+        _place(_session);
+      }
+
+      /** Builds the stage, starts the frame loop, returns the element. Call stop() before re-rendering. */
+      function mount({ book, chapter, verses, version, speed, isPlaying, onFinished, onPlayingChange }) {
+        stop();
+        const text = _text(book, chapter, verses, version);
+        const stage = el('div', { class: 'crawl', role: 'region', 'aria-label': `${book.name} ${chapter}` }, el('div', { class: 'crawl__plane' }, text));
+        stage.addEventListener('pointerdown', _onPointerDown);
+        stage.addEventListener('pointermove', _onPointerMove);
+        stage.addEventListener('pointerup', _onPointerUp);
+        stage.addEventListener('pointercancel', _onPointerUp);
+        stage.addEventListener('wheel', _onWheel, { passive: false });
+        _session = { stage, text, speed, isPlaying, offset: 0, drag: null, onFinished, onPlayingChange, lastFrame: performance.now(), raf: 0 };
+        requestAnimationFrame(() => { if (!_session) return; _session.offset = _range(_session).start; _place(_session); _session.raf = requestAnimationFrame(_frame); });
+        return stage;
+      }
+
+      function stop() {
+        if (_session) cancelAnimationFrame(_session.raf);
+        _session = null;
+      }
+
+      function setSpeed(speed) { if (_session) _session.speed = speed; }
+      function isPlaying() { return Boolean(_session && _session.isPlaying); }
+      function togglePlaying() { _setPlaying(!(_session && _session.isPlaying)); }
+      function restart() { if (!_session) return; _session.offset = _range(_session).start; _place(_session); _setPlaying(true); }
+
+      return Object.freeze({ mount, stop, setSpeed, isPlaying, togglePlaying, restart });
+    })();
+
+    /* =========================================================================
+       MODULE: crawlControls
+       Play/pause, restart and speed, floating over the crawl. Fades while
+       the crawl plays and comes back on any touch, pen or mouse movement.
+       ======================================================================= */
+
+    const crawlControls = (() => {
+      let _idleTimer = null;
+
+      function render({ speed, isPlaying }) {
+        const playButton = iconButton(isPlaying ? 'pause' : 'play', isPlaying ? 'Pause' : 'Play', () => crawlView.togglePlaying(), 'crawl-controls__play');
+        const speedInput = el('input', { type: 'range', min: CRAWL_SPEEDS.min, max: CRAWL_SPEEDS.max, step: CRAWL_SPEEDS.step, value: speed, 'aria-label': 'Crawl speed',
+          oninput: (event) => crawlView.setSpeed(Number(event.target.value)),
+          onchange: (event) => store.update({ crawlSpeed: Number(event.target.value) }) });
+        return el('div', { class: 'crawl-controls' },
+          iconButton('restart', 'Start over', () => crawlView.restart()), playButton,
+          el('label', { text: 'SPEED' }), speedInput);
+      }
+
+      /** Reflects play state on the floating bar and the top bar. */
+      function showPlaying(root, isPlaying) {
+        const button = root.querySelector('.crawl-controls__play');
+        if (button) button.replaceChildren(svgIcon(isPlaying ? 'pause' : 'play'));
+        if (button) button.title = isPlaying ? 'Pause' : 'Play';
+        wake(root, isPlaying);
+      }
+
+      /** Brings the controls back, then dims them again if the crawl is still playing. */
+      function wake(root, isPlaying) {
+        const dimmable = root.querySelectorAll('.crawl-controls, .topbar');
+        dimmable.forEach(node => node.classList.remove('is-dimmed'));
+        clearTimeout(_idleTimer);
+        if (isPlaying) _idleTimer = setTimeout(() => dimmable.forEach(node => node.classList.add('is-dimmed')), CRAWL_IDLE_DIM_MS);
+      }
+
+      return Object.freeze({ render, showPlaying, wake });
+    })();
+
+    /* =========================================================================
+       MODULE: settingsDialog
+       ======================================================================= */
+
+    const settingsDialog = (() => {
+      function _sizeRow(state) {
+        return el('label', { class: 'dialog__row' }, el('span', { text: 'TEXT SIZE' }),
+          el('select', { onchange: (event) => store.update({ sizeIndex: Number(event.target.value) }) },
+            SCRIPTURE_SIZES.map((size, index) => el('option', { value: index, text: `${size} px`, selected: index === state.sizeIndex }))));
+      }
+
+      function _continueRow(state) {
+        return el('label', { class: 'dialog__row' }, el('span', { text: 'CRAWL' }),
+          el('select', { onchange: (event) => store.update({ crawlContinues: event.target.value === 'yes' }) },
+            el('option', { value: 'yes', text: 'Roll on to the next chapter', selected: state.crawlContinues }),
+            el('option', { value: 'no', text: 'Stop at the end of the chapter', selected: !state.crawlContinues })));
+      }
+
+      function open() {
+        const state = store.get();
+        showDialog('SETTINGS', _sizeRow(state), _continueRow(state),
+          el('div', { class: 'dialog__row' }, el('span', { text: 'TRANSLATIONS' }),
+            VERSIONS.map(version => el('p', { class: 'dialog__note', text: version.credit }))),
+          el('p', { class: 'dialog__note', text: 'Fonts: Orbitron and Exo 2, SIL Open Font License 1.1. Everything is inside this one file and works offline.' }));
+      }
+
+      return Object.freeze({ open });
+    })();
+
+    /* =========================================================================
+       MODULE: app
+       Reads the store, loads the version, renders the bar and the view.
+       Re-renders only when the store changes.
+       ======================================================================= */
+
+    const app = (() => {
+      const root = document.getElementById('app');
+
+      /** Keeps the saved position valid for this version's books. */
+      function _position(state, books) {
+        const book = bible.bookOf(books, state.book);
+        const chapter = Math.min(Math.max(1, Math.round(state.chapter) || 1), book.chapters.length);
+        return { book, chapter, verses: book.chapters[chapter - 1] };
+      }
+
+      function _goTo(target) { if (target) store.update({ book: target.book, chapter: target.chapter }); }
+
+      function _crawl(state, books, position, version) {
+        const onFinished = () => {
+          const next = bible.neighbor(books, position.book.id, position.chapter, 1);
+          if (state.crawlContinues && next) store.update({ book: next.book, chapter: next.chapter, isCrawlPlaying: true });
+          else crawlControls.showPlaying(root, false);
+        };
+        return crawlView.mount({ ...position, version, speed: state.crawlSpeed, isPlaying: Boolean(state.isCrawlPlaying), onFinished,
+          onPlayingChange: (isPlaying) => crawlControls.showPlaying(root, isPlaying) });
+      }
+
+      function _reader(books, position, version) {
+        return readerView.render({ ...position, version, onGo: _goTo,
+          previous: bible.neighbor(books, position.book.id, position.chapter, -1),
+          next: bible.neighbor(books, position.book.id, position.chapter, 1) });
+      }
+
+      let _renderCount = 0;
+
+      async function render() {
+        const ticket = ++_renderCount;
+        const state = store.get();
+        const version = bible.versionOf(state.version);
+        const books = await bible.load(version.id);
+        if (ticket !== _renderCount) return;   // a newer render is on its way
+        const position = _position(state, books);
+        crawlView.stop();
+        document.documentElement.style.setProperty('--scripture-size', `${SCRIPTURE_SIZES[state.sizeIndex] || SCRIPTURE_SIZES[DEFAULTS.sizeIndex]}px`);
+        root.classList.toggle('is-crawling', state.mode === 'crawl');
+        const actions = { toggleMode: () => store.update({ mode: state.mode === 'crawl' ? 'read' : 'crawl', isCrawlPlaying: state.mode !== 'crawl' }), openSettings: settingsDialog.open };
+        const view = state.mode === 'crawl'
+          ? el('div', { class: 'crawl-host' }, _crawl(state, books, position, version), crawlControls.render({ speed: state.crawlSpeed, isPlaying: Boolean(state.isCrawlPlaying) }))
+          : _reader(books, position, version);
+        root.replaceChildren(topbar.render(state, books, actions), view);
+        if (state.mode === 'crawl') crawlControls.wake(root, Boolean(state.isCrawlPlaying));
+      }
+
+      function _onKeydown(event) {
+        if (event.target.closest('select, input, dialog')) return;
+        const state = store.get();
+        if (event.key === ' ' && state.mode === 'crawl') { event.preventDefault(); crawlView.togglePlaying(); return; }
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+        bible.load(bible.versionOf(state.version).id).then(books => _goTo(bible.neighbor(books, state.book, state.chapter, event.key === 'ArrowRight' ? 1 : -1)));
+      }
+
+      /** Any pointer movement over the crawl brings the dimmed controls back. */
+      function _onPointerActivity(event) {
+        if (!['touch', 'pen', 'mouse'].includes(event.pointerType)) return;
+        if (store.get().mode === 'crawl') crawlControls.wake(root, crawlView.isPlaying());
+      }
+
+      function start() {
+        store.subscribe((state, changedKeys) => {
+          if (changedKeys.every(key => LIVE_SETTINGS.includes(key))) return;
+          render().catch(error => console.warn('[app] Render failed:', error));
+        });
+        document.addEventListener('keydown', _onKeydown);
+        root.addEventListener('pointermove', _onPointerActivity);
+        root.addEventListener('pointerdown', _onPointerActivity);
+        render().catch(error => console.warn('[app] First render failed:', error));
+      }
+
+      return Object.freeze({ start });
+    })();
+
+    /* =========================================================================
+       MODULE: pwa
+       Registers the optional service worker when served over https.
+       ======================================================================= */
+
+    const pwa = (() => {
+      function install() {
+        if (!('serviceWorker' in navigator) || location.protocol !== 'https:') return;
+        navigator.serviceWorker.register('sw.js').catch(error => console.warn('[pwa] Offline cache unavailable:', error.message));
+      }
+      return Object.freeze({ install });
+    })();
+
+    /* =========================================================================
+       Boot
+       ======================================================================= */
+
+    colorClock.start();
+    starfield.start();
+    app.start();
+    pwa.install();
+  })();
+  </script>
+</body>
+</html>
