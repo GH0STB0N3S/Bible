@@ -125,7 +125,8 @@ Embedded text format: per version, base64 gzip JSON `[{id, name, chapters: [[ver
 - Highlighting is a hold of `HIGHLIGHT_HOLD_MS` (2 s) on a verse in either mode, with a fill-in while holding. Highlighted neighbours join into one highlight (`scripture.joinHighlights`).
 - Respect `prefers-reduced-motion` for UI transitions; the crawl itself only moves when the reader starts it.
 - The reader scrolls the document (not an inner div) so iOS gives native momentum, bounce and status-bar tap-to-top. The crawl uses `scrollPhysics` (fling, rubber band, spring) and `topTap` (page parked 1px down so a status-bar tap is seen).
-- Reader lines animate word by word as they scroll in (`scrollEffects`, 11 styles after the Cask tweak, Bounce default). Words are inline-block spans so lines wrap exactly as plain text; only words move. Effects are off when the device asks for reduced motion. The crawl's look never changes with these settings.
+- Reader lines animate word by word as they scroll in (`scrollEffects`, styles after the Cask tweak, Helix default; the Color flash is a separate toggle, on by default). Crawl lines get the same effect as they rise past `CRAWL_REVEAL_LINE` (`crawlView`). Words are inline-block spans so lines wrap exactly as plain text; only words move. Effects are off when the device asks for reduced motion. The crawl's layout never changes.
+- Fast manual scrolling (reader scroll or crawl drag/fling, never autoplay) sends the starfield into hyperspace (`starfield.reportScrollSpeed`, `WARP`); it eases out when scrolling stops.
 - Haptics (`haptics`): Vibration API where present; on iPhone only Safari 17.4–26.4's switch-control tick, and only inside a live user activation.
 
 ---
