@@ -193,6 +193,7 @@
     -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black var(--crawl-fade)); mask-image: linear-gradient(to bottom, transparent 0%, black var(--crawl-fade));
     touch-action: none; cursor: grab; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   .crawl-host { position: fixed; inset: 0; }
+  .crawl .words-of-jesus { text-shadow: none; }   /* a glow on moving giant text is the costliest thing to paint */
   .crawl__plane { position: absolute; left: 50%; top: 0; bottom: 0; width: var(--crawl-width); transform-origin: 50% 100%; transform: translateX(-50%) rotateX(var(--crawl-tilt)); }
   .crawl__text { position: absolute; top: 0; left: 0; right: 0; will-change: transform; color: var(--color-scripture); font-family: var(--font-ui); font-weight: 800; font-style: italic; font-size: var(--crawl-size); line-height: var(--crawl-line); text-align: center; text-transform: uppercase; }
   .crawl__heading { margin: 0 0 1.2em; font-family: var(--font-display); font-style: normal; font-size: 0.8em; letter-spacing: 0.12em; color: var(--color-accent); text-shadow: 0 0 18px var(--color-accent-glow); }
@@ -245,7 +246,7 @@
   @keyframes effect-bounce  { from { transform: translateY(calc(var(--scroll-direction) * 28px)) scale(0.94); opacity: 0; } }
   @keyframes effect-fade    { from { opacity: 0; } }
   @keyframes effect-flip    { from { transform: perspective(400px) rotateX(calc(var(--scroll-direction) * -80deg)); opacity: 0; } }
-  @keyframes effect-color   { from { color: var(--color-accent); text-shadow: 0 0 14px var(--color-accent-glow); } }   /* layered by the Color toggle */
+  @keyframes effect-color   { from { color: var(--color-accent); } }   /* layered by the Color toggle */
   @keyframes effect-glitch  {
     0%   { transform: translate(-3px, 1px) skewX(12deg); opacity: 0.3; color: var(--color-accent); }
     25%  { transform: translate(3px, -1px) skewX(-8deg); opacity: 0.8; }
@@ -279,7 +280,7 @@
     const JESUS_OPEN = '\u0001';             // markers in the embedded text around words of Jesus
     const JESUS_CLOSE = '\u0002';
     const COLOR_CLOCK_PERIOD_MS = 13000;     // one trip around the hue wheel, same as ProtoPad
-    const COLOR_CLOCK_TICK_MS = 50;
+    const COLOR_CLOCK_TICK_MS = 100;         // every tick restyles the page, so not faster than the eye needs
     const STAR_COUNT = 320;
     const SCRIPTURE_SIZES = Object.freeze([16, 18, 20, 23, 26, 30]);
     const CRAWL_SPEEDS = Object.freeze({ min: 10, max: 120, step: 5 });   // screen px per second
@@ -289,14 +290,15 @@
     const SCROLL_TO_TOP_MS = 450;            // tap-to-top glide in the reader
     const CRAWL_DRAG_SENSITIVITY = 0.85;     // crawl moves this much per pixel dragged (a touch under 1:1)
     const HAPTIC_STEP_PX = 90;               // one haptic tick per this much scrolling
-    const SCROLL_EFFECT_INSET = '-6% 0px -10% 0px';   // lines animate once they are this far inside the screen, so you see it
+    const SCROLL_EFFECT_INSET = '0px';       // a word starts its effect the moment it reaches the screen edge, so nothing visible ever pops
     const HAPTIC_TICK_MS = 8;                // vibration length where the Vibration API exists
     /** Verse animations as they scroll in (after the Cask tweak's styles); the first is the default. */
     const SCROLL_EFFECTS = Object.freeze([
       ['helix', 'Helix'], ['bounce', 'Bounce'], ['fade', 'Fade'], ['flip', 'Flip'], ['glitch', 'Glitch'],
       ['rotate', 'Rotate'], ['zoom', 'Zoom'], ['drop', 'Drop'], ['stretch', 'Stretch'], ['slide', 'Slide'], ['none', 'None'],
     ]);   // the Color flash is its own toggle (hasScrollColor) and layers on any of these
-    const CRAWL_REVEAL_LINE = 0.88;          // crawl lines animate in once they rise past this share of the screen
+    const CRAWL_REVEAL_LINE = 1;             // crawl lines animate in as they cross the bottom edge (share of the screen height)
+    const CRAWL_START_LINE = 0.82;           // the chapter heading starts this far down the screen instead of below it
     const WARP = Object.freeze({             // stars streak into hyperspace on fast manual scrolling
       startSpeed: 1.6,                       // px/ms of scrolling where the warp begins
       fullSpeed: 5,                          // px/ms for full warp
@@ -772,6 +774,14 @@
       }
 
       let _lastScrollTime = 0;
+      let _direction = 1;
+
+      /** Restyles the page only when the scroll direction actually flips. */
+      function _setDirection(direction) {
+        if (direction === _direction) return;
+        _direction = direction;
+        document.documentElement.style.setProperty('--scroll-direction', String(direction));
+      }
 
       function _onScroll(event) {
         const delta = window.scrollY - _lastScrollY;
@@ -780,7 +790,7 @@
         _lastScrollTime = event.timeStamp;
         if (delta === 0) return;
         starfield.reportScrollSpeed(delta / elapsedMs);
-        document.documentElement.style.setProperty('--scroll-direction', delta > 0 ? '1' : '-1');
+        _setDirection(delta > 0 ? 1 : -1);
         _tick(delta);
       }
 
@@ -926,9 +936,9 @@
           el('p', { class: 'crawl__end', text: `END OF ${book.name.toUpperCase()} ${chapter}` }));
       }
 
-      /** Offset where the text starts (just below the screen) and where it has fully left. */
+      /** Offset where the text starts (heading low on the screen) and where it has fully left. */
       function _range(session) {
-        return { start: session.stage.clientHeight, end: -session.text.offsetHeight };
+        return { start: session.stage.clientHeight * CRAWL_START_LINE, end: -session.text.offsetHeight };
       }
 
       function _place(session) {
