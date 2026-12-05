@@ -124,6 +124,8 @@ Embedded text format: per version, base64 gzip JSON `[{id, name, chapters: [[ver
 - Crawl input: `pointerType` is checked; touch, pen and mouse all scrub and tap; nothing draws. Tap or Space plays/pauses.
 - Respect `prefers-reduced-motion` for UI transitions; the crawl itself only moves when the reader starts it.
 - The reader scrolls the document (not an inner div) so iOS gives native momentum, bounce and status-bar tap-to-top. The crawl uses `scrollPhysics` (fling, rubber band, spring) and `topTap` (page parked 1px down so a status-bar tap is seen).
+- Reader verses animate as they scroll in (`scrollEffects`, 11 styles after the Cask tweak, Bounce default). Words are inline-block spans so lines wrap exactly as plain text; only words move. The crawl's look never changes with these settings.
+- Haptics (`haptics`): Vibration API where present; on iPhone only Safari 17.4–26.4's switch-control tick, and only inside a live user activation.
 
 ---
 

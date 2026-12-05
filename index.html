@@ -91,6 +91,12 @@
     --crawl-fade:        30%;          /* top of the screen where text dissolves */
 
     --transition-fast:   120ms ease;
+    --effect-duration:   520ms;             /* scroll-in verse animation (sections 5 and 8) */
+    --effect-stagger:    10ms;
+    --effect-easing:     cubic-bezier(0.22, 1, 0.36, 1);
+    --effect-bounce:     cubic-bezier(0.34, 1.56, 0.64, 1);
+    --effect-animation:  none;
+    --scroll-direction:  1;                 /* 1 scrolling down, -1 up; set by scrollEffects */
     --transition-slow:   600ms ease;
 
     --z-stars:  0;
@@ -113,6 +119,7 @@
     -webkit-tap-highlight-color: transparent;
   }
   ::selection { background: var(--color-selection); }
+  .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   #starfield { position: fixed; inset: 0; z-index: var(--z-stars); pointer-events: none; }
   #app { position: relative; z-index: var(--z-view); min-height: 100dvh; }
   .is-crawl-mode #app { min-height: calc(100dvh + 1px); }   /* one spare pixel so the iOS status-bar tap has something to scroll (topTap) */
@@ -169,6 +176,8 @@
   .verse { border-radius: var(--radius); cursor: pointer; transition: background var(--transition-fast); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
   .verse.is-highlighted { background: var(--color-highlight); box-shadow: 0 0 0 2px var(--color-highlight); }
   .verse.is-flashing { animation: verse-flash 1.6s ease-out; }
+  .word { display: inline-block; }   /* lets each word move without changing how lines wrap */
+  .verse.is-entering .word { animation: var(--effect-animation) var(--effect-duration) var(--effect-easing) both; animation-delay: calc(min(var(--i), 24) * var(--effect-stagger)); }
   .words-of-jesus { color: var(--color-accent); text-shadow: 0 0 10px var(--color-accent-glow); }
   .reader__nav { display: flex; justify-content: space-between; gap: var(--space-3); margin-top: var(--space-6); }
   .reader__credit { margin-top: var(--space-5); font-size: var(--font-size-xs); color: var(--color-text-secondary); text-align: center; }
@@ -212,9 +221,37 @@
   .highlight-row__text { font-family: var(--font-ui); font-size: var(--font-size-sm); letter-spacing: 0; line-height: 1.4; color: var(--color-scripture); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .dialog__note { margin: 0; font-size: var(--font-size-xs); line-height: 1.5; color: var(--color-text-secondary); }
 
-  /* 8. Motion */
+  /* 8. Motion: verse scroll-in effects, chosen in Settings (html[data-scroll-effect]) */
   @keyframes verse-flash { from { background: var(--color-accent-glow); } }
-  @media (prefers-reduced-motion: reduce) { .topbar, .crawl-controls { transition: none; } .verse.is-flashing { animation: none; } }
+  :root[data-scroll-effect="bounce"]  { --effect-animation: effect-bounce;  --effect-easing: var(--effect-bounce); }
+  :root[data-scroll-effect="fade"]    { --effect-animation: effect-fade; }
+  :root[data-scroll-effect="flip"]    { --effect-animation: effect-flip; }
+  :root[data-scroll-effect="color"]   { --effect-animation: effect-color;   --effect-duration: 900ms; }
+  :root[data-scroll-effect="glitch"]  { --effect-animation: effect-glitch;  --effect-easing: steps(1, end); --effect-duration: 420ms; }
+  :root[data-scroll-effect="helix"]   { --effect-animation: effect-helix;   --effect-stagger: 22ms; }
+  :root[data-scroll-effect="rotate"]  { --effect-animation: effect-rotate; }
+  :root[data-scroll-effect="zoom"]    { --effect-animation: effect-zoom; }
+  :root[data-scroll-effect="drop"]    { --effect-animation: effect-drop;    --effect-easing: var(--effect-bounce); --effect-stagger: 16ms; }
+  :root[data-scroll-effect="stretch"] { --effect-animation: effect-stretch; --effect-easing: var(--effect-bounce); }
+  :root[data-scroll-effect="slide"]   { --effect-animation: effect-slide; }
+  @keyframes effect-bounce  { from { transform: translateY(calc(var(--scroll-direction) * 28px)) scale(0.94); opacity: 0; } }
+  @keyframes effect-fade    { from { opacity: 0; } }
+  @keyframes effect-flip    { from { transform: perspective(400px) rotateX(calc(var(--scroll-direction) * -80deg)); opacity: 0; } }
+  @keyframes effect-color   { from { color: var(--color-accent); text-shadow: 0 0 14px var(--color-accent-glow); } }
+  @keyframes effect-glitch  {
+    0%   { transform: translate(-3px, 1px) skewX(12deg); opacity: 0.3; color: var(--color-accent); }
+    25%  { transform: translate(3px, -1px) skewX(-8deg); opacity: 0.8; }
+    50%  { transform: translate(-1px, 0) skewX(4deg); color: var(--color-accent); }
+    75%  { transform: translate(1px, 1px); opacity: 0.6; }
+    100% { transform: none; opacity: 1; }
+  }
+  @keyframes effect-helix   { from { transform: perspective(500px) rotateY(-90deg) translateZ(40px); opacity: 0; } }
+  @keyframes effect-rotate  { from { transform: rotate(calc(var(--scroll-direction) * -10deg)) translateY(calc(var(--scroll-direction) * 12px)); opacity: 0; } }
+  @keyframes effect-zoom    { from { transform: scale(0.55); opacity: 0; } }
+  @keyframes effect-drop    { from { transform: translateY(calc(var(--scroll-direction) * -36px)); opacity: 0; } }
+  @keyframes effect-stretch { from { transform: scale(0.92, 1.6); transform-origin: 50% 100%; opacity: 0.2; } }
+  @keyframes effect-slide   { from { transform: translateX(48px); opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .topbar, .crawl-controls { transition: none; } .verse.is-flashing, .verse.is-entering .word { animation: none; } }
   </style>
 </head>
 <body>
@@ -242,6 +279,14 @@
     const CRAWL_TAP_SLOP_PX = 8;             // a drag shorter than this is a tap (play/pause)
     const CRAWL_HOLD_MS = 500;               // hold a verse this long to highlight it
     const SCROLL_TO_TOP_MS = 450;            // tap-to-top glide in the reader
+    const CRAWL_DRAG_SENSITIVITY = 0.85;     // crawl moves this much per pixel dragged (a touch under 1:1)
+    const HAPTIC_STEP_PX = 90;               // one haptic tick per this much scrolling
+    const HAPTIC_TICK_MS = 8;                // vibration length where the Vibration API exists
+    /** Verse animations as they scroll in (after the Cask tweak's styles); the first is the default. */
+    const SCROLL_EFFECTS = Object.freeze([
+      ['bounce', 'Bounce'], ['fade', 'Fade'], ['flip', 'Flip'], ['color', 'Color'], ['glitch', 'Glitch'], ['helix', 'Helix'],
+      ['rotate', 'Rotate'], ['zoom', 'Zoom'], ['drop', 'Drop'], ['stretch', 'Stretch'], ['slide', 'Slide'], ['none', 'None'],
+    ]);
     const SCROLL_PHYSICS = Object.freeze({   // the crawl's drag feel, tuned to match iOS scroll views
       friction: 0.95,                        // velocity kept per 16 ms after a fling
       minVelocity: 0.02,                     // px/ms; slower than this stops
@@ -249,8 +294,8 @@
       spring: 0.16,                          // share of the overshoot pulled back per 16 ms
       glide: 0.14,                           // share of the distance covered per 16 ms when gliding to a spot
     });
-    const DEFAULTS = Object.freeze({ version: 'BSB', book: 'JHN', chapter: 1, mode: 'read', sizeIndex: 2, crawlSpeed: 40, crawlContinues: true, isCrawlPlaying: false, highlights: [] });
-    const LIVE_SETTINGS = Object.freeze(['crawlSpeed', 'highlights']);   // applied in place, no re-render
+    const DEFAULTS = Object.freeze({ version: 'BSB', book: 'JHN', chapter: 1, mode: 'read', sizeIndex: 2, crawlSpeed: 40, crawlContinues: true, isCrawlPlaying: false, highlights: [], scrollEffect: 'bounce', hasHaptics: true });
+    const LIVE_SETTINGS = Object.freeze(['crawlSpeed', 'highlights', 'scrollEffect', 'hasHaptics']);   // applied in place, no re-render
     const HIGHLIGHT_KEY = /^([1-3]?[A-Z]{2,3})\.(\d{1,3})\.(\d{1,3})$/;    // "JHN.3.16", same in every version
 
     const VERSIONS = Object.freeze([
@@ -451,9 +496,25 @@
         return bible.runsOf(verse).map(run => (run.isJesus ? el('span', { class: 'words-of-jesus', text: run.text }) : document.createTextNode(run.text)));
       }
 
+      /** Text as one inline-block span per word (spaces stay text, so wrapping is unchanged); --i staggers effects. */
+      function _words(text, counter) {
+        return text.split(/(\s+)/).filter(Boolean).map(piece => {
+          if (/^\s+$/.test(piece)) return document.createTextNode(piece);
+          const word = el('span', { class: 'word', text: piece });
+          word.style.setProperty('--i', String(counter.index++));
+          return word;
+        });
+      }
+
+      /** Like runs(), with every word wrapped so the reader can animate verses as they scroll in. */
+      function wordRuns(verse) {
+        const counter = { index: 0 };
+        return bible.runsOf(verse).map(run => (run.isJesus ? el('span', { class: 'words-of-jesus' }, _words(run.text, counter)) : _words(run.text, counter)));
+      }
+
       /** One verse as an inline span (number, then its text runs) that can be highlighted. */
       function inlineVerse(verse, number, isHighlighted) {
-        return [el('span', { class: `verse${isHighlighted ? ' is-highlighted' : ''}`, dataset: { verse: String(number) } }, verseNumber(number), runs(verse)), document.createTextNode(' ')];
+        return [el('span', { class: `verse${isHighlighted ? ' is-highlighted' : ''}`, dataset: { verse: String(number) } }, verseNumber(number), wordRuns(verse)), document.createTextNode(' ')];
       }
 
       return Object.freeze({ verseNumber, runs, inlineVerse });
@@ -560,6 +621,99 @@
     })();
 
     /* =========================================================================
+       MODULE: haptics
+       A light tick while scrolling. Uses the Vibration API where the browser
+       has it (Android). iPhone web pages get no vibration API; Safari 17.4–26.4
+       gives a system tick when a switch control is toggled, so that is used
+       too, but only while a fresh tap or touch is still active, as WebKit
+       requires — which means iPhone ticks land when a scroll gesture ends.
+       ======================================================================= */
+
+    const haptics = (() => {
+      let _switchLabel = null;
+      let _isEnabled = true;
+
+      function _iosSwitch() {
+        if (_switchLabel) return _switchLabel;
+        const input = el('input', { type: 'checkbox', tabIndex: -1, 'aria-hidden': 'true' });
+        input.setAttribute('switch', '');
+        _switchLabel = el('label', { class: 'visually-hidden', 'aria-hidden': 'true' }, input);
+        document.body.append(_switchLabel);
+        return _switchLabel;
+      }
+
+      const _hasActivation = () => !navigator.userActivation || navigator.userActivation.isActive;
+
+      function tick() {
+        if (!_isEnabled) return;
+        if (typeof navigator.vibrate === 'function') { navigator.vibrate(HAPTIC_TICK_MS); return; }
+        if (_hasActivation()) _iosSwitch().click();
+      }
+
+      function setEnabled(isEnabled) { _isEnabled = Boolean(isEnabled); }
+
+      return Object.freeze({ tick, setEnabled });
+    })();
+
+    /* =========================================================================
+       MODULE: hapticTicker
+       Turns scroll distance into haptic ticks, one per HAPTIC_STEP_PX.
+       ======================================================================= */
+
+    function createHapticTicker() {
+      let distance = 0;
+      return (delta) => {
+        distance += Math.abs(delta);
+        if (distance < HAPTIC_STEP_PX) return;
+        distance %= HAPTIC_STEP_PX;
+        haptics.tick();
+      };
+    }
+
+    /* =========================================================================
+       MODULE: scrollEffects
+       Animates reader verses as they scroll into view (styles after the Cask
+       tweak), tracks scroll direction so effects come from the right side,
+       and ticks haptics as the page moves. The reader's layout is untouched:
+       only the words move, and only while animating.
+       ======================================================================= */
+
+    const scrollEffects = (() => {
+      let _observer = null;
+      let _lastScrollY = 0;
+      const _tick = createHapticTicker();
+
+      function _onIntersect(entries) {
+        for (const entry of entries) entry.target.classList.toggle('is-entering', entry.isIntersecting);
+      }
+
+      function _onScroll() {
+        const delta = window.scrollY - _lastScrollY;
+        _lastScrollY = window.scrollY;
+        if (delta === 0) return;
+        document.documentElement.style.setProperty('--scroll-direction', delta > 0 ? '1' : '-1');
+        _tick(delta);
+      }
+
+      /** Watches the verses of a freshly rendered chapter (forgets the previous one). */
+      function attach(container) {
+        if (_observer) _observer.disconnect();
+        if (!('IntersectionObserver' in window)) return;
+        _observer = new IntersectionObserver(_onIntersect);
+        container.querySelectorAll('.verse').forEach(verse => _observer.observe(verse));
+      }
+
+      function setEffect(effectId) {
+        const isKnown = SCROLL_EFFECTS.some(([id]) => id === effectId);
+        document.documentElement.dataset.scrollEffect = isKnown ? effectId : SCROLL_EFFECTS[0][0];
+      }
+
+      function install() { window.addEventListener('scroll', _onScroll, { passive: true }); }
+
+      return Object.freeze({ attach, setEffect, install });
+    })();
+
+    /* =========================================================================
        MODULE: readerView
        A chapter as flowing text. Pure render: data in, DOM out.
        ======================================================================= */
@@ -647,6 +801,7 @@
 
     const crawlView = (() => {
       let _session = null;
+      const _tick = createHapticTicker();
 
       function _heading(book, chapter, version) {
         return el('h2', { class: 'crawl__heading' }, el('small', { text: version.name.toUpperCase() }), `${book.name.toUpperCase()} ${chapter}`);
@@ -675,7 +830,9 @@
           session.offset = scrollPhysics.glided(session.offset, session.glideTarget, elapsedMs);
           if (session.offset === session.glideTarget) session.glideTarget = null;
         } else if (scrollPhysics.isMoving(session.offset, session.velocity, range)) {
+          const before = session.offset;
           ({ offset: session.offset, velocity: session.velocity } = scrollPhysics.coasted(session.offset, session.velocity, range, elapsedMs));
+          _tick(session.offset - before);
         } else if (session.isPlaying) {
           session.offset -= (elapsedMs / 1000) * session.speed;
           if (session.offset <= range.end) { session.isPlaying = false; session.onFinished(); }
@@ -744,8 +901,9 @@
         drag.lastY = event.clientY;
         drag.lastTime = event.timeStamp;
         drag.travel += Math.abs(delta);
-        _session.velocity = 0.8 * (delta / elapsedMs) + 0.2 * _session.velocity;   // smoothed px/ms for the fling
-        _session.offset = scrollPhysics.dragged(_session.offset, delta, _range(_session));
+        _session.velocity = 0.8 * ((delta * CRAWL_DRAG_SENSITIVITY) / elapsedMs) + 0.2 * _session.velocity;   // smoothed px/ms for the fling
+        _session.offset = scrollPhysics.dragged(_session.offset, delta * CRAWL_DRAG_SENSITIVITY, _range(_session));
+        _tick(delta);
         _place(_session);
       }
 
@@ -763,7 +921,7 @@
         event.preventDefault();
         _session.glideTarget = null;
         _session.velocity = 0;
-        _session.offset = scrollPhysics.dragged(_session.offset, -event.deltaY, _range(_session));
+        _session.offset = scrollPhysics.dragged(_session.offset, -event.deltaY * CRAWL_DRAG_SENSITIVITY, _range(_session));
         _place(_session);
       }
 
@@ -861,6 +1019,19 @@
             SCRIPTURE_SIZES.map((size, index) => el('option', { value: index, text: `${size} px`, selected: index === state.sizeIndex }))));
       }
 
+      function _effectRow(state) {
+        return el('label', { class: 'dialog__row' }, el('span', { text: 'SCROLL EFFECT' }),
+          el('select', { onchange: (event) => store.update({ scrollEffect: event.target.value }) },
+            SCROLL_EFFECTS.map(([id, label]) => el('option', { value: id, text: label, selected: id === state.scrollEffect }))));
+      }
+
+      function _hapticsRow(state) {
+        return el('label', { class: 'dialog__row' }, el('span', { text: 'HAPTICS' }),
+          el('select', { onchange: (event) => store.update({ hasHaptics: event.target.value === 'on' }) },
+            el('option', { value: 'on', text: 'Tick while scrolling', selected: state.hasHaptics }),
+            el('option', { value: 'off', text: 'Off', selected: !state.hasHaptics })));
+      }
+
       function _continueRow(state) {
         return el('label', { class: 'dialog__row' }, el('span', { text: 'CRAWL' }),
           el('select', { onchange: (event) => store.update({ crawlContinues: event.target.value === 'yes' }) },
@@ -870,7 +1041,7 @@
 
       function open() {
         const state = store.get();
-        showDialog('SETTINGS', _sizeRow(state), _continueRow(state),
+        showDialog('SETTINGS', _sizeRow(state), _effectRow(state), _hapticsRow(state), _continueRow(state),
           el('p', { class: 'dialog__note', text: 'Highlight: tap a verse while reading. In the crawl, tap a verse to pause, then tap it to highlight (or hold one any time). Tap the stars for full screen; drag to scrub.' }),
           el('div', { class: 'dialog__row' }, el('span', { text: 'TRANSLATIONS' }),
             VERSIONS.map(version => el('p', { class: 'dialog__note', text: version.credit }))),
@@ -1066,6 +1237,7 @@
           : _reader(state, books, position, version);
         root.replaceChildren(topbar.render(state, books, actions), view);
         _fitUnderTopbar();
+        if (state.mode === 'read') scrollEffects.attach(view);
         _settleScroll(state);
         _revealPendingVerse();
         if (state.mode === 'crawl') crawlControls.wake(root, Boolean(state.isCrawlPlaying));
@@ -1086,7 +1258,15 @@
         if (store.get().mode === 'crawl') crawlControls.wake(root, crawlView.isPlaying());
       }
 
+      /** Settings that apply in place without rebuilding the page. */
+      function _applyLiveSettings(state) {
+        scrollEffects.setEffect(state.scrollEffect);
+        haptics.setEnabled(state.hasHaptics);
+      }
+
       function start() {
+        _applyLiveSettings(store.get());
+        store.subscribe(_applyLiveSettings);
         store.subscribe((state, changedKeys) => {
           if (changedKeys.every(key => LIVE_SETTINGS.includes(key))) return;
           render().catch(error => console.warn('[app] Render failed:', error));
@@ -1122,6 +1302,7 @@
     colorClock.start();
     starfield.start();
     topTap.install();
+    scrollEffects.install();
     app.start();
     pwa.install();
   })();
