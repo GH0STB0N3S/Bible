@@ -41,7 +41,9 @@
     --color-text-secondary:  #a3a3b5;
     --color-text-inverse:    #0b0b12;
     --color-scripture:       #ffffff;
-    --color-star:            200, 210, 255;
+    --color-star:            235, 240, 255;   /* rgb triplets: the canvas adds alpha */
+    --color-star-cool:       190, 210, 255;
+    --color-star-warm:       255, 228, 200;
 
     --color-accent:          var(--ui-color);
     --color-accent-subtle:   color-mix(in srgb, var(--ui-color) 14%, transparent);
@@ -285,7 +287,17 @@
     const JESUS_CLOSE = '\u0002';
     const COLOR_CLOCK_PERIOD_MS = 13000;     // one trip around the hue wheel, same as ProtoPad
     const COLOR_CLOCK_TICK_MS = 100;         // every tick restyles the page, so not faster than the eye needs
-    const STAR_COUNT = 320;
+    const STARS = Object.freeze({            // the sky: crisp points at device resolution, a faint band, slow soft shimmer
+      starArea: 900,                         // one twinkling star per this many CSS px²
+      dustArea: 260,                         // one faint still dust point per this many CSS px²
+      bandShare: 0.45,                       // share of stars gathered along the Milky Way band
+      bandWidth: 0.16,                       // band thickness, share of the screen height
+      minRadius: 0.35, maxRadius: 1.5,       // CSS px
+      brightnessCurve: 3.2,                  // higher: more faint stars, fewer bright ones
+      twinkleDepth: 0.35,                    // most a star dims at the low point of its shimmer
+      twinkleSpeedMin: 0.004, twinkleSpeedMax: 0.018,   // radians per frame: slow, uneven shimmer
+      maxPixelRatio: 3,
+    });
     const SCRIPTURE_SIZES = Object.freeze([16, 18, 20, 23, 26, 30]);
     const CRAWL_SPEEDS = Object.freeze({ min: 10, max: 120, step: 5 });   // screen px per second
     const CRAWL_IDLE_DIM_MS = 2500;          // controls fade out while the crawl plays
@@ -304,8 +316,8 @@
     const CRAWL_REVEAL_LINE = 1;             // crawl lines animate in as they cross the bottom edge (share of the screen height)
     const CRAWL_START_LINE = 0.82;           // the chapter heading starts this far down the screen instead of below it
     const WARP = Object.freeze({             // stars streak into hyperspace on fast manual scrolling
-      startSpeed: 1.6,                       // px/ms of scrolling where the warp begins
-      fullSpeed: 5,                          // px/ms for full warp
+      startSpeed: 0.3,                       // px/ms of scrolling where the warp begins (slow reading is ~0.1, a flick 1–3)
+      fullSpeed: 1.8,                        // px/ms for full warp
       attack: 0.35,                          // how fast the warp builds per frame
       release: 0.12,                         // how fast it fades per frame once scrolling slows
       decay: 0.82,                           // the scroll speed reading fades per frame, so stopping stops the warp
@@ -579,25 +591,72 @@
 
     /* =========================================================================
        MODULE: starfield
-       Procedural twinkling stars behind everything.
+       A crisp night sky behind everything: dust and a Milky Way band painted
+       once, brighter stars with a slow soft shimmer every frame, and the
+       hyperspace streaks when the reader scrolls fast.
        ======================================================================= */
 
     const starfield = (() => {
       const canvas = document.getElementById('starfield');
       const context = canvas.getContext('2d');
-      const starColor = getComputedStyle(document.documentElement).getPropertyValue('--color-star').trim();
+      const rootStyle = getComputedStyle(document.documentElement);
+      const tints = ['--color-star', '--color-star-cool', '--color-star-warm'].map(name => rootStyle.getPropertyValue(name).trim());
+      const dustLayer = document.createElement('canvas');
       let _stars = [];
+      let _width = 0;
+      let _height = 0;
       let _warp = 0;          // 0 calm … 1 full hyperspace
       let _scrollSpeed = 0;   // latest manual scroll speed, px/ms, fading every frame
 
+      /** Mostly faint pin-points, a few bright ones: a power curve gives the real-sky mix. */
+      function _makeStar(x, y) {
+        const brightness = Math.pow(Math.random(), STARS.brightnessCurve);
+        return {
+          x, y,
+          radius: STARS.minRadius + brightness * (STARS.maxRadius - STARS.minRadius),
+          alpha: 0.35 + brightness * 0.65,
+          tint: tints[Math.random() < 0.7 ? 0 : (Math.random() < 0.6 ? 1 : 2)],
+          twinkle: Math.random() * STARS.twinkleDepth,
+          speed: STARS.twinkleSpeedMin + Math.random() * (STARS.twinkleSpeedMax - STARS.twinkleSpeedMin),
+          phase: Math.random() * Math.PI * 2,
+        };
+      }
+
+      /** A point near a soft diagonal band, so the sky has a Milky Way to it. */
+      function _bandPoint() {
+        const along = Math.random();
+        const spread = (Math.random() + Math.random() + Math.random() - 1.5) * STARS.bandWidth;
+        return { x: along * _width + spread * _height * 0.4, y: (1 - along) * _height * 0.9 + spread * _height };
+      }
+
+      function _randomPoint() {
+        return Math.random() < STARS.bandShare ? _bandPoint() : { x: Math.random() * _width, y: Math.random() * _height };
+      }
+
+      /** Faint still dust and the band's glow, painted once per resize at full device resolution. */
+      function _paintDust(ratio) {
+        dustLayer.width = _width * ratio;
+        dustLayer.height = _height * ratio;
+        const dust = dustLayer.getContext('2d');
+        dust.setTransform(ratio, 0, 0, ratio, 0, 0);
+        const count = Math.round((_width * _height) / STARS.dustArea);
+        for (let index = 0; index < count; index++) {
+          const point = _randomPoint();
+          dust.fillStyle = `rgba(${tints[0]}, ${0.08 + Math.random() * 0.22})`;
+          dust.fillRect(point.x, point.y, 0.6, 0.6);
+        }
+      }
+
       function _resize() {
-        canvas.width = window.innerWidth;
-        canvas.height = window.innerHeight;
-        _stars = Array.from({ length: STAR_COUNT }, () => ({
-          x: Math.random() * canvas.width, y: Math.random() * canvas.height,
-          radius: Math.random() * 1.4 + 0.3, alpha: Math.random() * 0.6 + 0.3,
-          phase: Math.random() * Math.PI * 2, twinkle: Math.random() * 0.012 + 0.004,
-        }));
+        const ratio = Math.min(window.devicePixelRatio || 1, STARS.maxPixelRatio);
+        _width = window.innerWidth;
+        _height = window.innerHeight;
+        canvas.width = Math.round(_width * ratio);
+        canvas.height = Math.round(_height * ratio);
+        context.setTransform(ratio, 0, 0, ratio, 0, 0);   // draw in CSS pixels, rendered at device pixels: crisp
+        _paintDust(ratio);
+        const count = Math.round((_width * _height) / STARS.starArea);
+        _stars = Array.from({ length: count }, () => { const point = _randomPoint(); return _makeStar(point.x, point.y); });
       }
 
       /** Eases the warp toward what the scroll speed asks for, then lets the speed reading fade. */
@@ -609,39 +668,45 @@
       }
 
       /** In warp a star flies away from the centre as a streak; off-screen it comes back near the centre. */
-      function _drawStreak(star, centerX, centerY) {
+      function _drawStreak(star) {
+        const centerX = _width / 2;
+        const centerY = _height / 2;
         const fromX = star.x;
         const fromY = star.y;
         star.x += (star.x - centerX) * WARP.push * _warp;
         star.y += (star.y - centerY) * WARP.push * _warp;
-        const isOffScreen = star.x < 0 || star.y < 0 || star.x > canvas.width || star.y > canvas.height;
-        if (isOffScreen) {
-          star.x = centerX + (Math.random() - 0.5) * canvas.width * 0.3;
-          star.y = centerY + (Math.random() - 0.5) * canvas.height * 0.3;
+        if (star.x < 0 || star.y < 0 || star.x > _width || star.y > _height) {
+          star.x = centerX + (Math.random() - 0.5) * _width * 0.3;
+          star.y = centerY + (Math.random() - 0.5) * _height * 0.3;
           return;
         }
         context.beginPath();
         context.moveTo(fromX, fromY);
         context.lineTo(star.x, star.y);
-        context.lineWidth = star.radius * 1.4;
-        context.strokeStyle = `rgba(${starColor}, ${Math.min(1, star.alpha + _warp * 0.4)})`;
+        context.lineWidth = Math.max(0.6, star.radius * 1.2);
+        context.strokeStyle = `rgba(${star.tint}, ${Math.min(1, star.alpha + _warp * 0.3)})`;
         context.stroke();
       }
 
-      function _drawDot(star) {
-        star.phase += star.twinkle;
+      /** A crisp point with a small, slow, soft shimmer. */
+      function _drawStar(star) {
+        star.phase += star.speed;
+        const alpha = star.alpha * (1 - star.twinkle * (0.5 + 0.5 * Math.sin(star.phase)));
+        context.fillStyle = `rgba(${star.tint}, ${alpha})`;
         context.beginPath();
         context.arc(star.x, star.y, star.radius, 0, Math.PI * 2);
-        context.fillStyle = `rgba(${starColor}, ${star.alpha * (0.7 + 0.3 * Math.sin(star.phase))})`;
         context.fill();
       }
 
       function _draw() {
         _updateWarp();
-        context.clearRect(0, 0, canvas.width, canvas.height);
+        context.clearRect(0, 0, _width, _height);
+        context.globalAlpha = 1 - _warp;
+        context.drawImage(dustLayer, 0, 0, _width, _height);
+        context.globalAlpha = 1;
         for (const star of _stars) {
-          if (_warp > 0) _drawStreak(star, canvas.width / 2, canvas.height / 2);
-          else _drawDot(star);
+          if (_warp > 0) _drawStreak(star);
+          else _drawStar(star);
         }
         requestAnimationFrame(_draw);
       }
@@ -977,14 +1042,18 @@
         });
       }
 
-      /** Lines get the scroll effect as they rise past the reveal line, and lose it if scrubbed back below. */
+      /** True while the crawl is moving on its own (not dragged, flung or gliding). */
+      const _isAutoCrawling = (session) => session.isPlaying && !session.drag && session.velocity === 0 && session.glideTarget === null;
+
+      /** Lines get the scroll effect as they rise past the reveal line when you move the crawl yourself; auto crawl just shows them. */
       function _revealLines(session) {
         const revealAt = session.stage.clientHeight * CRAWL_REVEAL_LINE;
+        const isAnimated = !_isAutoCrawling(session);
         for (const entry of session.words) {
           const isShown = session.offset + entry.top < revealAt;
           if (isShown === entry.isShown) continue;
           entry.isShown = isShown;
-          entry.word.classList.toggle('is-entering', isShown);
+          entry.word.classList.toggle('is-entering', isShown && isAnimated);
         }
       }
 
@@ -994,7 +1063,7 @@
         const elapsedMs = Math.min(100, now - session.lastFrame);
         session.lastFrame = now;
         if (!session.drag) { _advance(session, elapsedMs); _place(session); }
-        if (!session.isPlaying || session.drag) starfield.reportScrollSpeed(session.velocity);
+        if (!_isAutoCrawling(session)) starfield.reportScrollSpeed(session.velocity);
         _revealLines(session);
         session.raf = requestAnimationFrame(_frame);
       }
