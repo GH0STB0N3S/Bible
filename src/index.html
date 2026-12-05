@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -115,7 +115,7 @@
   .icon { width: 1em; height: 1em; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 
   /* 3. Controls: translucent glass, accent on hover and focus */
-  button, select, input[type="range"] { touch-action: manipulation; }
+  * { touch-action: manipulation; }   /* no double-tap zoom anywhere; text size lives in Settings */
   button, select {
     -webkit-appearance: none; appearance: none;
     height: var(--control-height); padding: 0 10px;
@@ -188,7 +188,8 @@
     border: 1px solid var(--glass-border); border-radius: var(--radius-lg); transition: opacity var(--transition-slow);
   }
   .crawl-controls.is-dimmed { opacity: 0; pointer-events: none; }
-  .crawl__verse.is-highlighted { text-decoration: underline var(--color-accent) 0.08em; text-underline-offset: 0.18em; }
+  .crawl__verse { border-radius: var(--radius-lg); transition: background var(--transition-fast); }
+  .crawl__verse.is-highlighted { background: var(--color-highlight); box-shadow: 0 0 0 0.2em var(--color-highlight); }
   .crawl-controls label { font-family: var(--font-display); font-size: 9px; letter-spacing: 0.12em; color: var(--color-text-secondary); }
   .crawl-controls input[type="range"] { width: 110px; }
 
@@ -235,6 +236,7 @@
     const CRAWL_SPEEDS = Object.freeze({ min: 10, max: 120, step: 5 });   // screen px per second
     const CRAWL_IDLE_DIM_MS = 2500;          // controls fade out while the crawl plays
     const CRAWL_TAP_SLOP_PX = 8;             // a drag shorter than this is a tap (play/pause)
+    const CRAWL_HOLD_MS = 500;               // hold a verse this long to highlight it
     const DEFAULTS = Object.freeze({ version: 'BSB', book: 'JHN', chapter: 1, mode: 'read', sizeIndex: 2, crawlSpeed: 40, crawlContinues: true, isCrawlPlaying: false, highlights: [] });
     const LIVE_SETTINGS = Object.freeze(['crawlSpeed', 'highlights']);   // applied in place, no re-render
     const HIGHLIGHT_KEY = /^([1-3]?[A-Z]{2,3})\.(\d{1,3})\.(\d{1,3})$/;    // "JHN.3.16", same in every version
@@ -586,7 +588,8 @@
     /* =========================================================================
        MODULE: crawlView
        The chapter rises up the screen and recedes into the stars.
-       Touch and mouse drag to scrub; a tap (or Space) plays and pauses.
+       Touch and mouse drag to scrub; a tap (or Space) plays and pauses;
+       holding still on a verse highlights it.
        Pen is treated like touch here: it scrubs and taps, never draws.
        ======================================================================= */
 
@@ -600,7 +603,7 @@
       function _text(book, chapter, verses, version, highlightedVerses) {
         return el('div', { class: 'crawl__text' },
           _heading(book, chapter, version),
-          verses.map((verse, index) => (verse ? el('p', { class: `crawl__verse${highlightedVerses.has(index + 1) ? ' is-highlighted' : ''}` }, scripture.verseNumber(index + 1), scripture.runs(verse)) : null)),
+          verses.map((verse, index) => (verse ? el('p', { class: `crawl__verse${highlightedVerses.has(index + 1) ? ' is-highlighted' : ''}`, dataset: { verse: String(index + 1) } }, scripture.verseNumber(index + 1), scripture.runs(verse)) : null)),
           el('p', { class: 'crawl__end', text: `END OF ${book.name.toUpperCase()} ${chapter}` }));
       }
 
@@ -634,11 +637,24 @@
 
       /* ---- input: pointerType is checked; every kind scrubs, none draws ---- */
 
+      /** Holding still on a verse toggles its highlight; the release then does not play or pause. */
+      function _onHold(drag) {
+        drag.holdTimer = null;
+        if (drag.travel >= CRAWL_TAP_SLOP_PX) return;
+        const point = document.elementFromPoint(drag.startX, drag.startY);
+        const verse = point ? point.closest('.crawl__verse') : null;
+        if (!verse) return;
+        drag.didHold = true;
+        verse.classList.toggle('is-highlighted', _session.onToggleHighlight(Number(verse.dataset.verse)));
+      }
+
       function _onPointerDown(event) {
         if (!['touch', 'pen', 'mouse'].includes(event.pointerType)) return;
         if (event.pointerType === 'mouse' && event.button !== 0) return;
         _session.stage.setPointerCapture(event.pointerId);
-        _session.drag = { pointerId: event.pointerId, startY: event.clientY, lastY: event.clientY, travel: 0 };
+        const drag = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, lastY: event.clientY, travel: 0, didHold: false, holdTimer: null };
+        drag.holdTimer = setTimeout(() => _onHold(drag), CRAWL_HOLD_MS);
+        _session.drag = drag;
       }
 
       function _onPointerMove(event) {
@@ -656,7 +672,8 @@
         const drag = _session && _session.drag;
         if (!drag || drag.pointerId !== event.pointerId) return;
         _session.drag = null;
-        if (drag.travel < CRAWL_TAP_SLOP_PX) _setPlaying(!_session.isPlaying);
+        clearTimeout(drag.holdTimer);
+        if (drag.travel < CRAWL_TAP_SLOP_PX && !drag.didHold) _setPlaying(!_session.isPlaying);
       }
 
       function _onWheel(event) {
@@ -667,7 +684,7 @@
       }
 
       /** Builds the stage, starts the frame loop, returns the element. Call stop() before re-rendering. */
-      function mount({ book, chapter, verses, version, highlightedVerses, speed, isPlaying, onFinished, onPlayingChange }) {
+      function mount({ book, chapter, verses, version, highlightedVerses, onToggleHighlight, speed, isPlaying, onFinished, onPlayingChange }) {
         stop();
         const text = _text(book, chapter, verses, version, highlightedVerses);
         const stage = el('div', { class: 'crawl', role: 'region', 'aria-label': `${book.name} ${chapter}` }, el('div', { class: 'crawl__plane' }, text));
@@ -676,7 +693,7 @@
         stage.addEventListener('pointerup', _onPointerUp);
         stage.addEventListener('pointercancel', _onPointerUp);
         stage.addEventListener('wheel', _onWheel, { passive: false });
-        _session = { stage, text, speed, isPlaying, offset: 0, drag: null, onFinished, onPlayingChange, lastFrame: performance.now(), raf: 0 };
+        _session = { stage, text, speed, isPlaying, offset: 0, drag: null, onFinished, onPlayingChange, onToggleHighlight, lastFrame: performance.now(), raf: 0 };
         requestAnimationFrame(() => { if (!_session) return; _session.offset = _range(_session).start; _place(_session); _session.raf = requestAnimationFrame(_frame); });
         return stage;
       }
@@ -753,6 +770,7 @@
       function open() {
         const state = store.get();
         showDialog('SETTINGS', _sizeRow(state), _continueRow(state),
+          el('p', { class: 'dialog__note', text: 'Highlight: tap a verse while reading, or hold one in the crawl. Tap the crawl to pause or play; drag to scrub.' }),
           el('div', { class: 'dialog__row' }, el('span', { text: 'TRANSLATIONS' }),
             VERSIONS.map(version => el('p', { class: 'dialog__note', text: version.credit }))),
           el('p', { class: 'dialog__note', text: 'Fonts: Orbitron and Exo 2, SIL Open Font License 1.1. Everything is inside this one file and works offline.' }));
@@ -860,7 +878,8 @@
           else crawlControls.showPlaying(root, false);
         };
         const highlightedVerses = highlights.versesIn(state.highlights, position.book.id, position.chapter);
-        return crawlView.mount({ ...position, version, highlightedVerses, speed: state.crawlSpeed, isPlaying: Boolean(state.isCrawlPlaying), onFinished,
+        const onToggleHighlight = (verse) => _toggleHighlight(position.book.id, position.chapter, verse);
+        return crawlView.mount({ ...position, version, highlightedVerses, onToggleHighlight, speed: state.crawlSpeed, isPlaying: Boolean(state.isCrawlPlaying), onFinished,
           onPlayingChange: (isPlaying) => crawlControls.showPlaying(root, isPlaying) });
       }
 
@@ -940,6 +959,8 @@
        Boot
        ======================================================================= */
 
+    /** iOS Safari ignores user-scalable=no, so its own pinch gesture is cancelled here. */
+    document.addEventListener('gesturestart', (event) => event.preventDefault());
     colorClock.start();
     starfield.start();
     app.start();
