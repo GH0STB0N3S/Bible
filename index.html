@@ -126,7 +126,6 @@
   .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   #starfield { position: fixed; inset: 0; width: 100%; height: 100%; z-index: var(--z-stars); pointer-events: none; }   /* the bitmap is device-pixel sized; CSS pins it to the screen */
   #app { position: relative; z-index: var(--z-view); min-height: 100dvh; }
-  .is-crawl-mode #app { min-height: calc(100dvh + 1px); }   /* one spare pixel so the iOS status-bar tap has something to scroll (topTap) */
   .icon { width: 1em; height: 1em; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 
   /* 3. Controls: translucent glass, accent on hover and focus */
@@ -1116,7 +1115,7 @@
       function _onHold(drag) {
         const verse = drag.heldVerse;
         _stopHolding(drag);
-        if (!verse || drag.travel >= TAP_SLOP_PX) return;
+        if (!verse) return;
         drag.didHold = true;
         _toggleVerse(verse);
       }
@@ -1148,7 +1147,8 @@
         drag.lastY = event.clientY;
         drag.lastTime = event.timeStamp;
         drag.travel += Math.abs(delta);
-        if (drag.travel >= TAP_SLOP_PX && drag.holdTimer) _stopHolding(drag);
+        // A held finger trembles: only a real move away from where it landed cancels the hold (not the sum of tiny jitters).
+        if (drag.holdTimer && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) > TAP_SLOP_PX) _stopHolding(drag);
         _session.velocity = 0.8 * ((delta * CRAWL_DRAG_SENSITIVITY) / elapsedMs) + 0.2 * _session.velocity;   // smoothed px/ms for the fling
         _session.offset = scrollPhysics.dragged(_session.offset, delta * CRAWL_DRAG_SENSITIVITY, _range(_session));
         _tick(delta);
@@ -1260,7 +1260,7 @@
         if (isPlaying) _idleTimer = setTimeout(() => setFullscreen(root, true), CRAWL_IDLE_DIM_MS);
       }
 
-      return Object.freeze({ render, showPlaying, wake, toggleFullscreen });
+      return Object.freeze({ render, showPlaying, wake, setFullscreen, toggleFullscreen });
     })();
 
     /* =========================================================================
@@ -1352,35 +1352,6 @@
       }
 
       return Object.freeze({ open });
-    })();
-
-    /* =========================================================================
-       MODULE: topTap
-       iOS scrolls the page to the top when the status bar is tapped, but a
-       web page never sees that tap. The reader scrolls the document, so iOS
-       handles it natively. The crawl does not scroll the document, so in
-       crawl mode the page is parked 1px down: when iOS scrolls it to 0,
-       that is the status-bar tap, and the crawl glides to its top.
-       ======================================================================= */
-
-    const topTap = (() => {
-      let _onTop = null;
-
-      function _onScroll() {
-        if (!_onTop || window.scrollY > 0) return;
-        _onTop();
-        window.scrollTo(0, 1);
-      }
-
-      /** Hands in what a status-bar tap should do (null in the reader, where iOS does it). */
-      function arm(onTop) {
-        _onTop = onTop;
-        if (onTop) requestAnimationFrame(() => window.scrollTo(0, 1));
-      }
-
-      function install() { window.addEventListener('scroll', _onScroll, { passive: true }); }
-
-      return Object.freeze({ arm, install });
     })();
 
     /* =========================================================================
@@ -1478,9 +1449,9 @@
       /** A new chapter or mode starts at the top; a new version or text size keeps your place. */
       function _settleScroll(state) {
         const place = `${state.book}.${state.chapter}.${state.mode}`;
-        if (place !== _lastPlace && state.mode === 'read' && _pendingVerse === null) window.scrollTo(0, 0);
+        const isNewPlace = place !== _lastPlace;
         _lastPlace = place;
-        topTap.arm(state.mode === 'crawl' ? () => crawlView.scrollToTop() : null);
+        if (isNewPlace && _pendingVerse === null) window.scrollTo(0, 0);   // the crawl never scrolls the page, so it always sits at 0
       }
 
       async function render() {
@@ -1493,7 +1464,6 @@
         crawlView.stop();
         document.documentElement.style.setProperty('--scripture-size', `${SCRIPTURE_SIZES[state.sizeIndex] || SCRIPTURE_SIZES[DEFAULTS.sizeIndex]}px`);
         root.classList.toggle('is-crawling', state.mode === 'crawl');
-        document.documentElement.classList.toggle('is-crawl-mode', state.mode === 'crawl');
         const vanishingPoint = state.mode === 'crawl' ? CRAWL_VANISHING_POINT : READER_VANISHING_POINT;
         starfield.setVanishingPoint(vanishingPoint.x, vanishingPoint.y);
         const actions = { toggleMode: () => store.update({ mode: state.mode === 'crawl' ? 'read' : 'crawl', isCrawlPlaying: state.mode !== 'crawl' }), openSettings: settingsDialog.open, openHighlights: () => _openHighlights(books), scrollToTop: _scrollToTop };
@@ -1505,7 +1475,16 @@
         if (state.mode === 'read') scrollEffects.attach(view);   // the crawl reveals its own lines (crawlView)
         _settleScroll(state);
         _revealPendingVerse();
-        if (state.mode === 'crawl') crawlControls.wake(root, Boolean(state.isCrawlPlaying));
+        if (state.mode === 'crawl') _showCrawlChrome(state);
+      }
+
+      let _hasOpened = false;
+
+      /** The crawl opens full screen (bars hidden; tap the stars to show them); later chapters wake the bars as usual. */
+      function _showCrawlChrome(state) {
+        if (_hasOpened) crawlControls.wake(root, Boolean(state.isCrawlPlaying));
+        else crawlControls.setFullscreen(root, true);
+        _hasOpened = true;
       }
 
       function _onKeydown(event) {
@@ -1566,9 +1545,9 @@
     /** iOS Safari ignores user-scalable=no, so its own pinch gesture is cancelled here. */
     document.addEventListener('gesturestart', (event) => event.preventDefault());
     document.documentElement.style.setProperty('--highlight-hold', `${HIGHLIGHT_HOLD_MS}ms`);
+    if ('scrollRestoration' in history) history.scrollRestoration = 'manual';   // opening the app never slides to an old scroll position
     colorClock.start();
     starfield.start();
-    topTap.install();
     scrollEffects.install();
     haptics.install();
     app.start();
