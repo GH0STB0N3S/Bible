@@ -177,7 +177,7 @@
   .verse.is-highlighted { background: var(--color-highlight); box-shadow: 0 0 0 2px var(--color-highlight); }
   .verse.is-flashing { animation: verse-flash 1.6s ease-out; }
   .word { display: inline-block; }   /* lets each word move without changing how lines wrap */
-  .verse.is-entering .word { animation: var(--effect-animation) var(--effect-duration) var(--effect-easing) both; animation-delay: calc(min(var(--i), 24) * var(--effect-stagger)); }
+  .word.is-entering { animation: var(--effect-animation) var(--effect-duration) var(--effect-easing) both; animation-delay: calc(min(var(--i), 24) * var(--effect-stagger)); }
   .words-of-jesus { color: var(--color-accent); text-shadow: 0 0 10px var(--color-accent-glow); }
   .reader__nav { display: flex; justify-content: space-between; gap: var(--space-3); margin-top: var(--space-6); }
   .reader__credit { margin-top: var(--space-5); font-size: var(--font-size-xs); color: var(--color-text-secondary); text-align: center; }
@@ -251,7 +251,7 @@
   @keyframes effect-drop    { from { transform: translateY(calc(var(--scroll-direction) * -36px)); opacity: 0; } }
   @keyframes effect-stretch { from { transform: scale(0.92, 1.6); transform-origin: 50% 100%; opacity: 0.2; } }
   @keyframes effect-slide   { from { transform: translateX(48px); opacity: 0; } }
-  @media (prefers-reduced-motion: reduce) { .topbar, .crawl-controls { transition: none; } .verse.is-flashing, .verse.is-entering .word { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { .topbar, .crawl-controls { transition: none; } .verse.is-flashing, .word.is-entering { animation: none; } }
   </style>
 </head>
 <body>
@@ -281,6 +281,7 @@
     const SCROLL_TO_TOP_MS = 450;            // tap-to-top glide in the reader
     const CRAWL_DRAG_SENSITIVITY = 0.85;     // crawl moves this much per pixel dragged (a touch under 1:1)
     const HAPTIC_STEP_PX = 90;               // one haptic tick per this much scrolling
+    const SCROLL_EFFECT_INSET = '-6% 0px -10% 0px';   // lines animate once they are this far inside the screen, so you see it
     const HAPTIC_TICK_MS = 8;                // vibration length where the Vibration API exists
     /** Verse animations as they scroll in (after the Cask tweak's styles); the first is the default. */
     const SCROLL_EFFECTS = Object.freeze([
@@ -496,20 +497,14 @@
         return bible.runsOf(verse).map(run => (run.isJesus ? el('span', { class: 'words-of-jesus', text: run.text }) : document.createTextNode(run.text)));
       }
 
-      /** Text as one inline-block span per word (spaces stay text, so wrapping is unchanged); --i staggers effects. */
-      function _words(text, counter) {
-        return text.split(/(\s+)/).filter(Boolean).map(piece => {
-          if (/^\s+$/.test(piece)) return document.createTextNode(piece);
-          const word = el('span', { class: 'word', text: piece });
-          word.style.setProperty('--i', String(counter.index++));
-          return word;
-        });
+      /** Text as one inline-block span per word; spaces stay text, so wrapping is unchanged. */
+      function _words(text) {
+        return text.split(/(\s+)/).filter(Boolean).map(piece => (/^\s+$/.test(piece) ? document.createTextNode(piece) : el('span', { class: 'word', text: piece })));
       }
 
-      /** Like runs(), with every word wrapped so the reader can animate verses as they scroll in. */
+      /** Like runs(), with every word wrapped so the reader can animate lines as they scroll in. */
       function wordRuns(verse) {
-        const counter = { index: 0 };
-        return bible.runsOf(verse).map(run => (run.isJesus ? el('span', { class: 'words-of-jesus' }, _words(run.text, counter)) : _words(run.text, counter)));
+        return bible.runsOf(verse).map(run => (run.isJesus ? el('span', { class: 'words-of-jesus' }, _words(run.text)) : _words(run.text)));
       }
 
       /** One verse as an inline span (number, then its text runs) that can be highlighted. */
@@ -652,7 +647,14 @@
 
       function setEnabled(isEnabled) { _isEnabled = Boolean(isEnabled); }
 
-      return Object.freeze({ tick, setEnabled });
+      /** iPhone: ticks may only fire inside a touch's activation, so a scroll that moved gets one tick as the finger lifts. */
+      function install() {
+        let scrollYAtTouch = 0;
+        document.addEventListener('touchstart', () => { scrollYAtTouch = window.scrollY; }, { passive: true });
+        document.addEventListener('touchend', () => { if (typeof navigator.vibrate !== 'function' && window.scrollY !== scrollYAtTouch) tick(); }, { passive: true });
+      }
+
+      return Object.freeze({ tick, setEnabled, install });
     })();
 
     /* =========================================================================
@@ -672,8 +674,8 @@
 
     /* =========================================================================
        MODULE: scrollEffects
-       Animates reader verses as they scroll into view (styles after the Cask
-       tweak), tracks scroll direction so effects come from the right side,
+       Animates reader lines word by word as they scroll into view (styles
+       after the Cask tweak), tracks scroll direction so effects come from the right side,
        and ticks haptics as the page moves. The reader's layout is untouched:
        only the words move, and only while animating.
        ======================================================================= */
@@ -683,8 +685,13 @@
       let _lastScrollY = 0;
       const _tick = createHapticTicker();
 
+      /** Words that come into view together (a line) animate together, staggered left to right. */
       function _onIntersect(entries) {
-        for (const entry of entries) entry.target.classList.toggle('is-entering', entry.isIntersecting);
+        let order = 0;
+        for (const entry of entries) {
+          entry.target.classList.toggle('is-entering', entry.isIntersecting);
+          if (entry.isIntersecting) entry.target.style.setProperty('--i', String(order++));
+        }
       }
 
       function _onScroll() {
@@ -695,12 +702,12 @@
         _tick(delta);
       }
 
-      /** Watches the verses of a freshly rendered chapter (forgets the previous one). */
+      /** Watches the words of a freshly rendered chapter (forgets the previous one). */
       function attach(container) {
         if (_observer) _observer.disconnect();
         if (!('IntersectionObserver' in window)) return;
-        _observer = new IntersectionObserver(_onIntersect);
-        container.querySelectorAll('.verse').forEach(verse => _observer.observe(verse));
+        _observer = new IntersectionObserver(_onIntersect, { rootMargin: SCROLL_EFFECT_INSET });
+        container.querySelectorAll('.word').forEach(word => _observer.observe(word));
       }
 
       function setEffect(effectId) {
@@ -1303,6 +1310,7 @@
     starfield.start();
     topTap.install();
     scrollEffects.install();
+    haptics.install();
     app.start();
     pwa.install();
   })();
