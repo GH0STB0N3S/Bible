@@ -42,7 +42,8 @@
     --color-text-inverse:    #0b0b12;
     --color-scripture:       #ffffff;
     --text-backing:          0 0 0.18em var(--color-bg), 0 0 0.4em var(--color-bg);   /* dark edge so stars always pass behind letters */
-    --color-star:            255, 255, 255;   /* rgb triplet: the canvas adds alpha */
+    --color-star:            255, 255, 255;   /* rgb triplets: the canvas adds alpha */
+    --color-warp:            214, 228, 255;   /* hyperspace streaks: blue-white */
 
     --color-accent:          var(--ui-color);
     --color-accent-subtle:   color-mix(in srgb, var(--ui-color) 14%, transparent);
@@ -123,7 +124,7 @@
   }
   ::selection { background: var(--color-selection); }
   .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  #starfield { position: fixed; inset: 0; z-index: var(--z-stars); pointer-events: none; }
+  #starfield { position: fixed; inset: 0; width: 100%; height: 100%; z-index: var(--z-stars); pointer-events: none; }   /* the bitmap is device-pixel sized; CSS pins it to the screen */
   #app { position: relative; z-index: var(--z-view); min-height: 100dvh; }
   .is-crawl-mode #app { min-height: calc(100dvh + 1px); }   /* one spare pixel so the iOS status-bar tap has something to scroll (topTap) */
   .icon { width: 1em; height: 1em; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
@@ -321,6 +322,10 @@
       decay: 0.82,                           // the scroll speed reading fades per frame, so stopping stops the warp
       approach: 0.03,                        // distance a star closes per frame at full warp (the far wall is 1)
       trail: 0.12,                           // streak length at full warp, in distance
+      streakArea: 300,                       // one tunnel streak per this many CSS px² (dense, like the films' jump)
+      tunnelInner: 0.06,                     // streaks start this far off dead-centre, leaving the dark hole in the middle
+      tunnelNear: 0.08,                      // nearest a tunnel streak starts
+      tunnelTrail: 0.55,                     // tunnel streak length at full warp, in distance: long lines
     });
     const CRAWL_VANISHING_POINT = Object.freeze({ x: 0.5, y: 0.5 });   // hyperspace streams from straight ahead, like the films
     const READER_VANISHING_POINT = Object.freeze({ x: 0.5, y: 0.5 });
@@ -602,6 +607,8 @@
       const context = canvas.getContext('2d');
       const starColor = getComputedStyle(document.documentElement).getPropertyValue('--color-star').trim();
       let _stars = [];
+      let _streaks = [];                  // the dense hyperspace tunnel, only drawn while warping
+      const warpColor = getComputedStyle(document.documentElement).getPropertyValue('--color-warp').trim();
       let _width = 0;
       let _height = 0;
       let _vanish = { x: 0.5, y: 0.5 };   // straight ahead, as shares of the screen
@@ -643,6 +650,33 @@
         canvas.height = Math.round(_height * ratio);
         context.setTransform(ratio, 0, 0, ratio, 0, 0);   // draw in CSS pixels, rendered at device pixels: crisp
         _stars = Array.from({ length: Math.round((_width * _height) / STARS.starArea) }, _makeStar);
+        _streaks = Array.from({ length: Math.round((_width * _height) / WARP.streakArea) }, () => _resetStreak({}, Math.random()));
+      }
+
+      /** A tunnel streak: a direction around you and a distance; the centre stays dark because none start dead ahead. */
+      function _resetStreak(streak, depth) {
+        const angle = Math.random() * Math.PI * 2;
+        const spread = WARP.tunnelInner + Math.random() * (1 - WARP.tunnelInner);
+        streak.x = Math.cos(angle) * spread;
+        streak.y = Math.sin(angle) * spread;
+        streak.z = WARP.tunnelNear + depth * (1 - WARP.tunnelNear);
+        streak.width = 0.5 + Math.random() * 1.4;
+        return streak;
+      }
+
+      /** One tunnel streak: long, blue-white, rushing past; it fades in with the warp. */
+      function _drawTunnelStreak(streak) {
+        streak.z -= WARP.approach * 1.6 * _warp;
+        if (streak.z <= STARS.closest) { _resetStreak(streak, 1); return; }
+        const head = _project(streak, streak.z);
+        const tail = _project(streak, streak.z + WARP.tunnelTrail * _warp);
+        const nearness = Math.min(1, 0.25 / streak.z);
+        context.beginPath();
+        context.moveTo(tail.x, tail.y);
+        context.lineTo(head.x, head.y);
+        context.lineWidth = streak.width * (0.4 + nearness);
+        context.strokeStyle = `rgba(${warpColor}, ${_warp * (0.25 + 0.75 * nearness)})`;
+        context.stroke();
       }
 
       /** Eases the warp toward what the scroll speed asks for, then lets the speed reading fade. */
@@ -683,6 +717,7 @@
       function _draw() {
         _updateWarp();
         context.clearRect(0, 0, _width, _height);
+        if (_warp > 0) { context.lineCap = 'round'; _streaks.forEach(_drawTunnelStreak); }
         for (const star of _stars) {
           if (_warp > 0) _drawFlying(star);
           else _drawStill(star);
