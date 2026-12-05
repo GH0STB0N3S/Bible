@@ -102,20 +102,20 @@
   /* 2. Base */
   *, *::before, *::after { box-sizing: border-box; }
   [hidden] { display: none !important; }
-  html, body { margin: 0; height: 100%; overflow: hidden; }
-  html { scrollbar-color: var(--color-accent-border) transparent; }
+  html, body { margin: 0; }
+  html { scrollbar-color: var(--color-accent-border) transparent; overscroll-behavior-y: contain; }   /* iOS bounce stays, pull-to-refresh goes */
   body {
     background: var(--color-bg);
     color: var(--color-text-primary);
     font-family: var(--font-ui);
     font-size: var(--font-size-md);
     accent-color: var(--color-accent);
-    overscroll-behavior: none;
     -webkit-tap-highlight-color: transparent;
   }
   ::selection { background: var(--color-selection); }
   #starfield { position: fixed; inset: 0; z-index: var(--z-stars); pointer-events: none; }
-  #app { position: relative; z-index: var(--z-view); display: flex; flex-direction: column; height: 100dvh; }
+  #app { position: relative; z-index: var(--z-view); min-height: 100dvh; }
+  .is-crawl-mode #app { min-height: calc(100dvh + 1px); }   /* one spare pixel so the iOS status-bar tap has something to scroll (topTap) */
   .icon { width: 1em; height: 1em; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 
   /* 3. Controls: translucent glass, accent on hover and focus */
@@ -141,7 +141,7 @@
 
   /* 4. Top bar: brand, then the version · book · chapter header */
   .topbar {
-    position: absolute; top: 0; left: 0; right: 0; z-index: var(--z-topbar);
+    position: fixed; top: 0; left: 0; right: 0; z-index: var(--z-topbar);
     display: flex; align-items: center; gap: var(--space-2);
     min-height: var(--topbar-height);
     padding: calc(max(var(--space-2), env(safe-area-inset-top)) + var(--topbar-drop)) max(var(--space-3), env(safe-area-inset-right)) var(--space-2) max(var(--space-3), env(safe-area-inset-left));
@@ -160,7 +160,6 @@
   @media (max-width: 560px) { .topbar__brand { display: none; } }
 
   /* 5. Reader: white scripture, words of Jesus in the hue-clock color */
-  .reader { flex: 1; overflow-y: auto; overscroll-behavior: contain; }
   .reader__page { max-width: var(--reader-width); margin: 0 auto; padding: calc(var(--topbar-space) + var(--space-6)) var(--space-4) calc(var(--space-6) * 3); }
   .reader__title { margin: 0 0 var(--space-5); text-align: center; font-family: var(--font-display); font-weight: 700; letter-spacing: 0.14em; }
   .reader__book { display: block; font-size: var(--font-size-sm); color: var(--color-accent); letter-spacing: 0.3em; }
@@ -178,7 +177,7 @@
   .crawl { position: absolute; inset: 0; overflow: hidden; perspective: var(--crawl-perspective); perspective-origin: 50% 0%;
     -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black var(--crawl-fade)); mask-image: linear-gradient(to bottom, transparent 0%, black var(--crawl-fade));
     touch-action: none; cursor: grab; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-  .crawl-host { position: relative; flex: 1; min-height: 0; }
+  .crawl-host { position: fixed; inset: 0; }
   .crawl__plane { position: absolute; left: 50%; top: 0; bottom: 0; width: var(--crawl-width); transform-origin: 50% 100%; transform: translateX(-50%) rotateX(var(--crawl-tilt)); }
   .crawl__text { position: absolute; top: 0; left: 0; right: 0; will-change: transform; color: var(--color-scripture); font-family: var(--font-ui); font-weight: 800; font-style: italic; font-size: var(--crawl-size); line-height: var(--crawl-line); text-align: center; text-transform: uppercase; }
   .crawl__heading { margin: 0 0 1.2em; font-family: var(--font-display); font-style: normal; font-size: 0.8em; letter-spacing: 0.12em; color: var(--color-accent); text-shadow: 0 0 18px var(--color-accent-glow); }
@@ -242,6 +241,14 @@
     const CRAWL_IDLE_DIM_MS = 2500;          // controls fade out while the crawl plays
     const CRAWL_TAP_SLOP_PX = 8;             // a drag shorter than this is a tap (play/pause)
     const CRAWL_HOLD_MS = 500;               // hold a verse this long to highlight it
+    const SCROLL_TO_TOP_MS = 450;            // tap-to-top glide in the reader
+    const SCROLL_PHYSICS = Object.freeze({   // the crawl's drag feel, tuned to match iOS scroll views
+      friction: 0.95,                        // velocity kept per 16 ms after a fling
+      minVelocity: 0.02,                     // px/ms; slower than this stops
+      overscrollResistance: 0.35,            // how much a drag past either end still moves
+      spring: 0.16,                          // share of the overshoot pulled back per 16 ms
+      glide: 0.14,                           // share of the distance covered per 16 ms when gliding to a spot
+    });
     const DEFAULTS = Object.freeze({ version: 'BSB', book: 'JHN', chapter: 1, mode: 'read', sizeIndex: 2, crawlSpeed: 40, crawlContinues: true, isCrawlPlaying: false, highlights: [] });
     const LIVE_SETTINGS = Object.freeze(['crawlSpeed', 'highlights']);   // applied in place, no re-render
     const HIGHLIGHT_KEY = /^([1-3]?[A-Z]{2,3})\.(\d{1,3})\.(\d{1,3})$/;    // "JHN.3.16", same in every version
@@ -537,9 +544,10 @@
           _select('', 'Chapter', chapterNumbers, String(state.chapter), (chapter) => store.update({ chapter: Number(chapter) })));
       }
 
-      /** The whole bar for this state; actions are handed in by the app. */
+      /** The whole bar for this state; actions are handed in by the app. A tap on its blank glass scrolls to the top. */
       function render(state, books, actions) {
-        return el('header', { class: 'topbar' },
+        const onBlankTap = (event) => { if (!event.target.closest('button, select')) actions.scrollToTop(); };
+        return el('header', { class: 'topbar', onclick: onBlankTap },
           el('span', { class: 'topbar__brand', text: 'PROTOBIBLE' }),
           _header(state, books),
           el('div', { class: 'topbar__actions' },
@@ -591,6 +599,44 @@
     })();
 
     /* =========================================================================
+       MODULE: scrollPhysics
+       Pure math for iOS-style scrolling: fling with friction, rubber band
+       past either end, spring back. Offsets run from range.start (top of
+       the chapter) down to range.end (all of it read).
+       ======================================================================= */
+
+    const scrollPhysics = (() => {
+      const clamp = (offset, range) => Math.min(range.start, Math.max(range.end, offset));
+      const isOutside = (offset, range) => offset > range.start || offset < range.end;
+      const perFrame = (share, elapsedMs) => 1 - Math.pow(1 - share, elapsedMs / 16);
+
+      /** A finger's movement, damped once the content is pulled past an end. */
+      function dragged(offset, delta, range) {
+        return offset + (isOutside(offset, range) ? delta * SCROLL_PHYSICS.overscrollResistance : delta);
+      }
+
+      /** Moves `offset` toward `target`; returns the new offset (snaps when within half a pixel). */
+      function glided(offset, target, elapsedMs) {
+        const next = offset + (target - offset) * perFrame(SCROLL_PHYSICS.glide, elapsedMs);
+        return Math.abs(target - next) < 0.5 ? target : next;
+      }
+
+      /** One frame of coasting: { offset, velocity } after a fling or an overscroll. */
+      function coasted(offset, velocity, range, elapsedMs) {
+        if (isOutside(offset, range)) {
+          const settled = offset + (clamp(offset, range) - offset) * perFrame(SCROLL_PHYSICS.spring, elapsedMs);
+          return { offset: Math.abs(settled - clamp(offset, range)) < 0.5 ? clamp(offset, range) : settled, velocity: 0 };
+        }
+        const slowed = velocity * Math.pow(SCROLL_PHYSICS.friction, elapsedMs / 16);
+        return { offset: offset + velocity * elapsedMs, velocity: Math.abs(slowed) < SCROLL_PHYSICS.minVelocity ? 0 : slowed };
+      }
+
+      const isMoving = (offset, velocity, range) => velocity !== 0 || isOutside(offset, range);
+
+      return Object.freeze({ dragged, glided, coasted, isMoving });
+    })();
+
+    /* =========================================================================
        MODULE: crawlView
        The chapter rises up the screen and recedes into the stars.
        Touch and mouse drag to scrub. A tap on the stars toggles full screen;
@@ -622,16 +668,26 @@
         session.text.style.transform = `translateY(${session.offset}px)`;
       }
 
+      /** Where the text goes this frame when no finger is on it: glide, coast, or play. */
+      function _advance(session, elapsedMs) {
+        const range = _range(session);
+        if (session.glideTarget !== null) {
+          session.offset = scrollPhysics.glided(session.offset, session.glideTarget, elapsedMs);
+          if (session.offset === session.glideTarget) session.glideTarget = null;
+        } else if (scrollPhysics.isMoving(session.offset, session.velocity, range)) {
+          ({ offset: session.offset, velocity: session.velocity } = scrollPhysics.coasted(session.offset, session.velocity, range, elapsedMs));
+        } else if (session.isPlaying) {
+          session.offset -= (elapsedMs / 1000) * session.speed;
+          if (session.offset <= range.end) { session.isPlaying = false; session.onFinished(); }
+        }
+      }
+
       function _frame(now) {
         const session = _session;
         if (!session) return;
-        const elapsed = Math.min(0.1, (now - session.lastFrame) / 1000);
+        const elapsedMs = Math.min(100, now - session.lastFrame);
         session.lastFrame = now;
-        if (session.isPlaying && !session.drag) {
-          session.offset -= elapsed * session.speed;
-          if (session.offset <= _range(session).end) { session.isPlaying = false; session.onFinished(); }
-          _place(session);
-        }
+        if (!session.drag) { _advance(session, elapsedMs); _place(session); }
         session.raf = requestAnimationFrame(_frame);
       }
 
@@ -673,7 +729,9 @@
         if (!['touch', 'pen', 'mouse'].includes(event.pointerType)) return;
         if (event.pointerType === 'mouse' && event.button !== 0) return;
         _session.stage.setPointerCapture(event.pointerId);
-        const drag = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, lastY: event.clientY, travel: 0, didHold: false, holdTimer: null };
+        const drag = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, lastY: event.clientY, lastTime: event.timeStamp, travel: 0, didHold: false, holdTimer: null };
+        _session.velocity = 0;
+        _session.glideTarget = null;
         drag.holdTimer = setTimeout(() => _onHold(drag), CRAWL_HOLD_MS);
         _session.drag = drag;
       }
@@ -682,10 +740,12 @@
         const drag = _session && _session.drag;
         if (!drag || drag.pointerId !== event.pointerId) return;
         const delta = event.clientY - drag.lastY;
+        const elapsedMs = Math.max(1, event.timeStamp - drag.lastTime);
         drag.lastY = event.clientY;
+        drag.lastTime = event.timeStamp;
         drag.travel += Math.abs(delta);
-        const range = _range(_session);
-        _session.offset = Math.min(range.start, Math.max(range.end, _session.offset + delta));
+        _session.velocity = 0.8 * (delta / elapsedMs) + 0.2 * _session.velocity;   // smoothed px/ms for the fling
+        _session.offset = scrollPhysics.dragged(_session.offset, delta, _range(_session));
         _place(_session);
       }
 
@@ -694,13 +754,16 @@
         if (!drag || drag.pointerId !== event.pointerId) return;
         _session.drag = null;
         clearTimeout(drag.holdTimer);
+        if (event.timeStamp - drag.lastTime > 80) _session.velocity = 0;   // finger rested before lifting: no fling
         if (event.type === 'pointerup' && drag.travel < CRAWL_TAP_SLOP_PX && !drag.didHold) _onTap(drag.startX, drag.startY);
       }
 
+      /** Wheel and trackpad scroll with the same rubber band at the ends. */
       function _onWheel(event) {
         event.preventDefault();
-        const range = _range(_session);
-        _session.offset = Math.min(range.start, Math.max(range.end, _session.offset - event.deltaY));
+        _session.glideTarget = null;
+        _session.velocity = 0;
+        _session.offset = scrollPhysics.dragged(_session.offset, -event.deltaY, _range(_session));
         _place(_session);
       }
 
@@ -714,7 +777,7 @@
         stage.addEventListener('pointerup', _onPointerUp);
         stage.addEventListener('pointercancel', _onPointerUp);
         stage.addEventListener('wheel', _onWheel, { passive: false });
-        _session = { stage, text, speed, isPlaying, offset: 0, drag: null, onFinished, onPlayingChange, onToggleHighlight, onStarsTap, lastFrame: performance.now(), raf: 0 };
+        _session = { stage, text, speed, isPlaying, offset: 0, drag: null, onFinished, onPlayingChange, onToggleHighlight, onStarsTap, velocity: 0, glideTarget: null, lastFrame: performance.now(), raf: 0 };
         requestAnimationFrame(() => { if (!_session) return; _session.offset = _range(_session).start; _place(_session); _session.raf = requestAnimationFrame(_frame); });
         return stage;
       }
@@ -727,9 +790,16 @@
       function setSpeed(speed) { if (_session) _session.speed = speed; }
       function isPlaying() { return Boolean(_session && _session.isPlaying); }
       function togglePlaying() { _setPlaying(!(_session && _session.isPlaying)); }
-      function restart() { if (!_session) return; _session.offset = _range(_session).start; _place(_session); _setPlaying(true); }
+      /** Glides smoothly back to the top of the chapter. */
+      function scrollToTop() {
+        if (!_session) return;
+        _session.velocity = 0;
+        _session.glideTarget = _range(_session).start;
+      }
 
-      return Object.freeze({ mount, stop, setSpeed, isPlaying, togglePlaying, restart });
+      function restart() { scrollToTop(); _setPlaying(true); }
+
+      return Object.freeze({ mount, stop, setSpeed, isPlaying, togglePlaying, scrollToTop, restart });
     })();
 
     /* =========================================================================
@@ -852,6 +922,35 @@
     })();
 
     /* =========================================================================
+       MODULE: topTap
+       iOS scrolls the page to the top when the status bar is tapped, but a
+       web page never sees that tap. The reader scrolls the document, so iOS
+       handles it natively. The crawl does not scroll the document, so in
+       crawl mode the page is parked 1px down: when iOS scrolls it to 0,
+       that is the status-bar tap, and the crawl glides to its top.
+       ======================================================================= */
+
+    const topTap = (() => {
+      let _onTop = null;
+
+      function _onScroll() {
+        if (!_onTop || window.scrollY > 0) return;
+        _onTop();
+        window.scrollTo(0, 1);
+      }
+
+      /** Hands in what a status-bar tap should do (null in the reader, where iOS does it). */
+      function arm(onTop) {
+        _onTop = onTop;
+        if (onTop) requestAnimationFrame(() => window.scrollTo(0, 1));
+      }
+
+      function install() { window.addEventListener('scroll', _onScroll, { passive: true }); }
+
+      return Object.freeze({ arm, install });
+    })();
+
+    /* =========================================================================
        MODULE: app
        Reads the store, loads the version, renders the bar and the view.
        Re-renders only when the store changes.
@@ -923,6 +1022,32 @@
       }
 
       let _renderCount = 0;
+      let _lastPlace = '';
+
+      /** Eases the page to the top (own animation: a native smooth scroll can be cancelled by the tap itself). */
+      function _glideDocumentToTop() {
+        const from = window.scrollY;
+        const startedAt = performance.now();
+        const step = (now) => {
+          const progress = Math.min(1, (now - startedAt) / SCROLL_TO_TOP_MS);
+          window.scrollTo(0, from * Math.pow(1 - progress, 3));
+          if (progress < 1) requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      }
+
+      function _scrollToTop() {
+        if (store.get().mode === 'crawl') crawlView.scrollToTop();
+        else _glideDocumentToTop();
+      }
+
+      /** A new chapter or mode starts at the top; a new version or text size keeps your place. */
+      function _settleScroll(state) {
+        const place = `${state.book}.${state.chapter}.${state.mode}`;
+        if (place !== _lastPlace && state.mode === 'read' && _pendingVerse === null) window.scrollTo(0, 0);
+        _lastPlace = place;
+        topTap.arm(state.mode === 'crawl' ? () => crawlView.scrollToTop() : null);
+      }
 
       async function render() {
         const ticket = ++_renderCount;
@@ -934,12 +1059,14 @@
         crawlView.stop();
         document.documentElement.style.setProperty('--scripture-size', `${SCRIPTURE_SIZES[state.sizeIndex] || SCRIPTURE_SIZES[DEFAULTS.sizeIndex]}px`);
         root.classList.toggle('is-crawling', state.mode === 'crawl');
-        const actions = { toggleMode: () => store.update({ mode: state.mode === 'crawl' ? 'read' : 'crawl', isCrawlPlaying: state.mode !== 'crawl' }), openSettings: settingsDialog.open, openHighlights: () => _openHighlights(books) };
+        document.documentElement.classList.toggle('is-crawl-mode', state.mode === 'crawl');
+        const actions = { toggleMode: () => store.update({ mode: state.mode === 'crawl' ? 'read' : 'crawl', isCrawlPlaying: state.mode !== 'crawl' }), openSettings: settingsDialog.open, openHighlights: () => _openHighlights(books), scrollToTop: _scrollToTop };
         const view = state.mode === 'crawl'
           ? el('div', { class: 'crawl-host' }, _crawl(state, books, position, version), crawlControls.render({ speed: state.crawlSpeed, isPlaying: Boolean(state.isCrawlPlaying) }))
           : _reader(state, books, position, version);
         root.replaceChildren(topbar.render(state, books, actions), view);
         _fitUnderTopbar();
+        _settleScroll(state);
         _revealPendingVerse();
         if (state.mode === 'crawl') crawlControls.wake(root, Boolean(state.isCrawlPlaying));
       }
@@ -994,6 +1121,7 @@
     document.addEventListener('gesturestart', (event) => event.preventDefault());
     colorClock.start();
     starfield.start();
+    topTap.install();
     app.start();
     pwa.install();
   })();

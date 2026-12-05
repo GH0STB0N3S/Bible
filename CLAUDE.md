@@ -123,6 +123,7 @@ Embedded text format: per version, base64 gzip JSON `[{id, name, chapters: [[ver
 - Text is never altered: no paraphrase, no merged verses. Only markup (words of Jesus) is added.
 - Crawl input: `pointerType` is checked; touch, pen and mouse all scrub and tap; nothing draws. Tap or Space plays/pauses.
 - Respect `prefers-reduced-motion` for UI transitions; the crawl itself only moves when the reader starts it.
+- The reader scrolls the document (not an inner div) so iOS gives native momentum, bounce and status-bar tap-to-top. The crawl uses `scrollPhysics` (fling, rubber band, spring) and `topTap` (page parked 1px down so a status-bar tap is seen).
 
 ---
 
