@@ -589,8 +589,8 @@
     /* =========================================================================
        MODULE: crawlView
        The chapter rises up the screen and recedes into the stars.
-       Touch and mouse drag to scrub; a tap (or Space) pauses; once paused,
-       a tap on a verse highlights it and a tap on the stars plays.
+       Touch and mouse drag to scrub. A tap on the stars toggles full screen;
+       a tap on a verse pauses, and once paused highlights it. Space plays/pauses.
        Holding still on a verse highlights it at any time.
        Pen is treated like touch here: it scrubs and taps, never draws.
        ======================================================================= */
@@ -657,11 +657,12 @@
         _toggleVerse(verse);
       }
 
-      /** Playing: a tap pauses. Paused: a tap on a verse highlights it, a tap on the stars plays. */
+      /** A tap on the stars toggles full screen. On a verse: pauses if playing, otherwise highlights it. */
       function _onTap(x, y) {
-        const verse = _session.isPlaying ? null : _verseAt(x, y);
-        if (verse) _toggleVerse(verse);
-        else _setPlaying(!_session.isPlaying);
+        const verse = _verseAt(x, y);
+        if (!verse) _session.onStarsTap();
+        else if (_session.isPlaying) _setPlaying(false);
+        else _toggleVerse(verse);
       }
 
       function _onPointerDown(event) {
@@ -700,7 +701,7 @@
       }
 
       /** Builds the stage, starts the frame loop, returns the element. Call stop() before re-rendering. */
-      function mount({ book, chapter, verses, version, highlightedVerses, onToggleHighlight, speed, isPlaying, onFinished, onPlayingChange }) {
+      function mount({ book, chapter, verses, version, highlightedVerses, onToggleHighlight, onStarsTap, speed, isPlaying, onFinished, onPlayingChange }) {
         stop();
         const text = _text(book, chapter, verses, version, highlightedVerses);
         const stage = el('div', { class: 'crawl', role: 'region', 'aria-label': `${book.name} ${chapter}` }, el('div', { class: 'crawl__plane' }, text));
@@ -709,7 +710,7 @@
         stage.addEventListener('pointerup', _onPointerUp);
         stage.addEventListener('pointercancel', _onPointerUp);
         stage.addEventListener('wheel', _onWheel, { passive: false });
-        _session = { stage, text, speed, isPlaying, offset: 0, drag: null, onFinished, onPlayingChange, onToggleHighlight, lastFrame: performance.now(), raf: 0 };
+        _session = { stage, text, speed, isPlaying, offset: 0, drag: null, onFinished, onPlayingChange, onToggleHighlight, onStarsTap, lastFrame: performance.now(), raf: 0 };
         requestAnimationFrame(() => { if (!_session) return; _session.offset = _range(_session).start; _place(_session); _session.raf = requestAnimationFrame(_frame); });
         return stage;
       }
@@ -754,15 +755,25 @@
         wake(root, isPlaying);
       }
 
-      /** Brings the controls back, then dims them again if the crawl is still playing. */
-      function wake(root, isPlaying) {
-        const dimmable = root.querySelectorAll('.crawl-controls, .topbar');
-        dimmable.forEach(node => node.classList.remove('is-dimmed'));
+      let _isFullscreen = false;
+
+      /** Hides (or shows) the top bar and the floating controls right away. */
+      function setFullscreen(root, isFullscreen) {
         clearTimeout(_idleTimer);
-        if (isPlaying) _idleTimer = setTimeout(() => dimmable.forEach(node => node.classList.add('is-dimmed')), CRAWL_IDLE_DIM_MS);
+        _isFullscreen = isFullscreen;
+        root.querySelectorAll('.crawl-controls, .topbar').forEach(node => node.classList.toggle('is-dimmed', isFullscreen));
       }
 
-      return Object.freeze({ render, showPlaying, wake });
+      /** Tapping the stars flips full screen instantly, playing or not. */
+      function toggleFullscreen(root) { setFullscreen(root, !_isFullscreen); }
+
+      /** Brings the controls back, then goes full screen again if the crawl is still playing. */
+      function wake(root, isPlaying) {
+        setFullscreen(root, false);
+        if (isPlaying) _idleTimer = setTimeout(() => setFullscreen(root, true), CRAWL_IDLE_DIM_MS);
+      }
+
+      return Object.freeze({ render, showPlaying, wake, toggleFullscreen });
     })();
 
     /* =========================================================================
@@ -786,7 +797,7 @@
       function open() {
         const state = store.get();
         showDialog('SETTINGS', _sizeRow(state), _continueRow(state),
-          el('p', { class: 'dialog__note', text: 'Highlight: tap a verse while reading. In the crawl, tap to pause, then tap a verse (or hold one any time). Tap the stars to play again; drag to scrub.' }),
+          el('p', { class: 'dialog__note', text: 'Highlight: tap a verse while reading. In the crawl, tap a verse to pause, then tap it to highlight (or hold one any time). Tap the stars for full screen; drag to scrub.' }),
           el('div', { class: 'dialog__row' }, el('span', { text: 'TRANSLATIONS' }),
             VERSIONS.map(version => el('p', { class: 'dialog__note', text: version.credit }))),
           el('p', { class: 'dialog__note', text: 'Fonts: Orbitron and Exo 2, SIL Open Font License 1.1. Everything is inside this one file and works offline.' }));
@@ -895,7 +906,7 @@
         };
         const highlightedVerses = highlights.versesIn(state.highlights, position.book.id, position.chapter);
         const onToggleHighlight = (verse) => _toggleHighlight(position.book.id, position.chapter, verse);
-        return crawlView.mount({ ...position, version, highlightedVerses, onToggleHighlight, speed: state.crawlSpeed, isPlaying: Boolean(state.isCrawlPlaying), onFinished,
+        return crawlView.mount({ ...position, version, highlightedVerses, onToggleHighlight, onStarsTap: () => crawlControls.toggleFullscreen(root), speed: state.crawlSpeed, isPlaying: Boolean(state.isCrawlPlaying), onFinished,
           onPlayingChange: (isPlaying) => crawlControls.showPlaying(root, isPlaying) });
       }
 
@@ -937,9 +948,10 @@
         bible.load(bible.versionOf(state.version).id).then(books => _goTo(bible.neighbor(books, state.book, state.chapter, event.key === 'ArrowRight' ? 1 : -1)));
       }
 
-      /** Any pointer movement over the crawl brings the dimmed controls back. */
+      /** A moving mouse (or hovering pen) brings the controls back; touch uses the stars tap instead. */
       function _onPointerActivity(event) {
-        if (!['touch', 'pen', 'mouse'].includes(event.pointerType)) return;
+        const isHovering = event.pointerType === 'mouse' || (event.pointerType === 'pen' && event.buttons === 0);
+        if (!isHovering) return;
         if (store.get().mode === 'crawl') crawlControls.wake(root, crawlView.isPlaying());
       }
 
@@ -951,7 +963,6 @@
         document.addEventListener('keydown', _onKeydown);
         window.addEventListener('resize', _fitUnderTopbar);
         root.addEventListener('pointermove', _onPointerActivity);
-        root.addEventListener('pointerdown', _onPointerActivity);
         render().catch(error => console.warn('[app] First render failed:', error));
       }
 
