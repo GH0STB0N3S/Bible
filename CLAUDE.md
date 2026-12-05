@@ -121,7 +121,8 @@ Embedded text format: per version, base64 gzip JSON `[{id, name, chapters: [[ver
 - Scripture text is white (`--color-scripture`). Words of Jesus use the hue-clock accent (`.words-of-jesus`), never a fixed red.
 - The header is always version · book · chapter.
 - Text is never altered: no paraphrase, no merged verses. Only markup (words of Jesus) is added.
-- Crawl input: `pointerType` is checked; touch, pen and mouse all scrub and tap; nothing draws. Tap or Space plays/pauses.
+- Crawl input: `pointerType` is checked; touch, pen and mouse all scrub and tap; nothing draws. A tap on a verse or Space plays/pauses; a tap on the stars toggles full screen.
+- Highlighting is a hold of `HIGHLIGHT_HOLD_MS` (2 s) on a verse in either mode, with a fill-in while holding. Highlighted neighbours join into one highlight (`scripture.joinHighlights`).
 - Respect `prefers-reduced-motion` for UI transitions; the crawl itself only moves when the reader starts it.
 - The reader scrolls the document (not an inner div) so iOS gives native momentum, bounce and status-bar tap-to-top. The crawl uses `scrollPhysics` (fling, rubber band, spring) and `topTap` (page parked 1px down so a status-bar tap is seen).
 - Reader lines animate word by word as they scroll in (`scrollEffects`, 11 styles after the Cask tweak, Bounce default). Words are inline-block spans so lines wrap exactly as plain text; only words move. Effects are off when the device asks for reduced motion. The crawl's look never changes with these settings.

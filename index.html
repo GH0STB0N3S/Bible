@@ -91,6 +91,7 @@
     --crawl-fade:        30%;          /* top of the screen where text dissolves */
 
     --transition-fast:   120ms ease;
+    --highlight-hold:    2s;                /* set from HIGHLIGHT_HOLD_MS at boot */
     --effect-duration:   520ms;             /* scroll-in verse animation (sections 5 and 8) */
     --effect-stagger:    10ms;
     --effect-easing:     cubic-bezier(0.22, 1, 0.36, 1);
@@ -175,6 +176,10 @@
   .verse-number { font-family: var(--font-display); font-size: 0.5em; vertical-align: super; color: var(--color-text-secondary); margin: 0 0.25em 0 0.15em; }
   .verse { border-radius: var(--radius); cursor: pointer; transition: background var(--transition-fast); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
   .verse.is-highlighted { background: var(--color-highlight); box-shadow: 0 0 0 2px var(--color-highlight); }
+  .verse.joins-next { border-top-right-radius: 0; border-bottom-right-radius: 0; box-shadow: 0 -2px 0 var(--color-highlight), 0 2px 0 var(--color-highlight); }   /* neighbours read as one highlight; */
+  .verse.joins-previous { border-top-left-radius: 0; border-bottom-left-radius: 0; box-shadow: 0 -2px 0 var(--color-highlight), 0 2px 0 var(--color-highlight); }  /* no side glow, so the seam is not doubled */
+  .verse.is-holding, .crawl__verse.is-holding { animation: highlight-charge var(--highlight-hold) linear forwards; }
+  .reader__text { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }   /* a long press is a highlight, not a text selection */
   .verse.is-flashing { animation: verse-flash 1.6s ease-out; }
   .word { display: inline-block; }   /* lets each word move without changing how lines wrap */
   .word.is-entering { animation: var(--effect-animation) var(--effect-duration) var(--effect-easing) both; animation-delay: calc(min(var(--i), 24) * var(--effect-stagger)); }
@@ -203,6 +208,8 @@
   .crawl-controls.is-dimmed { opacity: 0; pointer-events: none; }
   .crawl__verse { border-radius: var(--radius-lg); transition: background var(--transition-fast); }
   .crawl__verse.is-highlighted { background: var(--color-highlight); box-shadow: 0 0 0 0.2em var(--color-highlight); }
+  .crawl__verse.joins-next { margin-bottom: 0; padding-bottom: 0.55em; border-bottom-left-radius: 0; border-bottom-right-radius: 0; box-shadow: none; }   /* same height, gap filled */
+  .crawl__verse.joins-previous { border-top-left-radius: 0; border-top-right-radius: 0; box-shadow: none; }
   .crawl-controls label { font-family: var(--font-display); font-size: 9px; letter-spacing: 0.12em; color: var(--color-text-secondary); }
   .crawl-controls input[type="range"] { width: 110px; }
 
@@ -223,6 +230,7 @@
 
   /* 8. Motion: verse scroll-in effects, chosen in Settings (html[data-scroll-effect]) */
   @keyframes verse-flash { from { background: var(--color-accent-glow); } }
+  @keyframes highlight-charge { from { background: transparent; } to { background: var(--color-highlight); } }
   :root[data-scroll-effect="bounce"]  { --effect-animation: effect-bounce;  --effect-easing: var(--effect-bounce); }
   :root[data-scroll-effect="fade"]    { --effect-animation: effect-fade; }
   :root[data-scroll-effect="flip"]    { --effect-animation: effect-flip; }
@@ -276,8 +284,8 @@
     const SCRIPTURE_SIZES = Object.freeze([16, 18, 20, 23, 26, 30]);
     const CRAWL_SPEEDS = Object.freeze({ min: 10, max: 120, step: 5 });   // screen px per second
     const CRAWL_IDLE_DIM_MS = 2500;          // controls fade out while the crawl plays
-    const CRAWL_TAP_SLOP_PX = 8;             // a drag shorter than this is a tap (play/pause)
-    const CRAWL_HOLD_MS = 500;               // hold a verse this long to highlight it
+    const TAP_SLOP_PX = 8;                   // a finger moving less than this is a tap or a hold, not a drag
+    const HIGHLIGHT_HOLD_MS = 2000;          // hold a verse this long to highlight it (reader and crawl)
     const SCROLL_TO_TOP_MS = 450;            // tap-to-top glide in the reader
     const CRAWL_DRAG_SENSITIVITY = 0.85;     // crawl moves this much per pixel dragged (a touch under 1:1)
     const HAPTIC_STEP_PX = 90;               // one haptic tick per this much scrolling
@@ -509,10 +517,22 @@
 
       /** One verse as an inline span (number, then its text runs) that can be highlighted. */
       function inlineVerse(verse, number, isHighlighted) {
-        return [el('span', { class: `verse${isHighlighted ? ' is-highlighted' : ''}`, dataset: { verse: String(number) } }, verseNumber(number), wordRuns(verse)), document.createTextNode(' ')];
+        // The space after the verse sits inside it, so two highlighted neighbours have no gap between them.
+        return el('span', { class: `verse${isHighlighted ? ' is-highlighted' : ''}`, dataset: { verse: String(number) } }, verseNumber(number), wordRuns(verse), ' ');
       }
 
-      return Object.freeze({ verseNumber, runs, inlineVerse });
+      /** Marks highlighted verses that touch a highlighted neighbour, so the pair reads as one highlight. */
+      function joinHighlights(verseElements) {
+        const list = [...verseElements];
+        list.forEach((verse, index) => {
+          const isOn = (node) => Boolean(node && node.classList.contains('is-highlighted') && Math.abs(Number(node.dataset.verse) - Number(verse.dataset.verse)) === 1);
+          const isHighlighted = verse.classList.contains('is-highlighted');
+          verse.classList.toggle('joins-next', isHighlighted && isOn(list[index + 1]));
+          verse.classList.toggle('joins-previous', isHighlighted && isOn(list[index - 1]));
+        });
+      }
+
+      return Object.freeze({ verseNumber, runs, inlineVerse, joinHighlights });
     })();
 
     /* =========================================================================
@@ -737,18 +757,39 @@
         return el('button', { type: 'button', onclick: () => onGo(target) }, svgIcon(icon), ` ${label}`);
       }
 
-      /** A tap on a verse toggles its highlight; dragging to select text does not. */
-      function _onTextClick(event, onToggleHighlight) {
-        const verse = event.target instanceof Element ? event.target.closest('.verse') : null;
-        const selection = window.getSelection();
-        if (!verse || (selection && !selection.isCollapsed)) return;
-        verse.classList.toggle('is-highlighted', onToggleHighlight(Number(verse.dataset.verse)));
+      /** Holding a verse still for HIGHLIGHT_HOLD_MS toggles its highlight; it fills in as you hold. Scrolling cancels. */
+      function _attachHold(text, onToggleHighlight) {
+        let hold = null;
+        const cancel = () => {
+          if (!hold) return;
+          clearTimeout(hold.timer);
+          hold.verse.classList.remove('is-holding');
+          hold = null;
+        };
+        const finish = (verse) => {
+          hold = null;
+          verse.classList.remove('is-holding');
+          verse.classList.toggle('is-highlighted', onToggleHighlight(Number(verse.dataset.verse)));
+          scripture.joinHighlights(text.querySelectorAll('.verse'));
+        };
+        text.addEventListener('pointerdown', (event) => {
+          if (!['touch', 'pen', 'mouse'].includes(event.pointerType) || (event.pointerType === 'mouse' && event.button !== 0)) return;
+          const verse = event.target instanceof Element ? event.target.closest('.verse') : null;
+          cancel();
+          if (!verse) return;
+          verse.classList.add('is-holding');
+          hold = { verse, x: event.clientX, y: event.clientY, timer: setTimeout(() => finish(verse), HIGHLIGHT_HOLD_MS) };
+        });
+        text.addEventListener('pointermove', (event) => { if (hold && Math.hypot(event.clientX - hold.x, event.clientY - hold.y) > TAP_SLOP_PX) cancel(); });
+        ['pointerup', 'pointercancel', 'pointerleave'].forEach(type => text.addEventListener(type, cancel));
+        text.addEventListener('contextmenu', (event) => event.preventDefault());
       }
 
       /** Receives the chapter's verses, which are highlighted, and where prev/next lead. */
       function render({ book, chapter, verses, version, previous, next, onGo, highlightedVerses, onToggleHighlight }) {
         const text = el('p', { class: 'reader__text' }, verses.map((verse, index) => (verse ? scripture.inlineVerse(verse, index + 1, highlightedVerses.has(index + 1)) : null)));
-        text.addEventListener('click', (event) => _onTextClick(event, onToggleHighlight));
+        scripture.joinHighlights(text.querySelectorAll('.verse'));
+        _attachHold(text, onToggleHighlight);
         return el('main', { class: 'reader' },
           el('article', { class: 'reader__page' },
             _title(book, chapter), text,
@@ -801,8 +842,8 @@
        MODULE: crawlView
        The chapter rises up the screen and recedes into the stars.
        Touch and mouse drag to scrub. A tap on the stars toggles full screen;
-       a tap on a verse pauses, and once paused highlights it. Space plays/pauses.
-       Holding still on a verse highlights it at any time.
+       a tap on a verse plays or pauses (so does Space). Holding a verse still
+       for HIGHLIGHT_HOLD_MS highlights it.
        Pen is treated like touch here: it scrubs and taps, never draws.
        ======================================================================= */
 
@@ -870,23 +911,28 @@
 
       function _toggleVerse(verse) {
         verse.classList.toggle('is-highlighted', _session.onToggleHighlight(Number(verse.dataset.verse)));
+        scripture.joinHighlights(_session.text.querySelectorAll('.crawl__verse'));
+      }
+
+      function _stopHolding(drag) {
+        clearTimeout(drag.holdTimer);
+        drag.holdTimer = null;
+        if (drag.heldVerse) drag.heldVerse.classList.remove('is-holding');
       }
 
       /** Holding still on a verse toggles its highlight; the release then does not play or pause. */
       function _onHold(drag) {
-        drag.holdTimer = null;
-        const verse = drag.travel < CRAWL_TAP_SLOP_PX ? _verseAt(drag.startX, drag.startY) : null;
-        if (!verse) return;
+        const verse = drag.heldVerse;
+        _stopHolding(drag);
+        if (!verse || drag.travel >= TAP_SLOP_PX) return;
         drag.didHold = true;
         _toggleVerse(verse);
       }
 
-      /** A tap on the stars toggles full screen. On a verse: pauses if playing, otherwise highlights it. */
+      /** A tap on the stars toggles full screen; a tap on a verse plays or pauses. */
       function _onTap(x, y) {
-        const verse = _verseAt(x, y);
-        if (!verse) _session.onStarsTap();
-        else if (_session.isPlaying) _setPlaying(false);
-        else _toggleVerse(verse);
+        if (_verseAt(x, y)) _setPlaying(!_session.isPlaying);
+        else _session.onStarsTap();
       }
 
       function _onPointerDown(event) {
@@ -896,7 +942,9 @@
         const drag = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, lastY: event.clientY, lastTime: event.timeStamp, travel: 0, didHold: false, holdTimer: null };
         _session.velocity = 0;
         _session.glideTarget = null;
-        drag.holdTimer = setTimeout(() => _onHold(drag), CRAWL_HOLD_MS);
+        drag.heldVerse = _verseAt(event.clientX, event.clientY);
+        if (drag.heldVerse) drag.heldVerse.classList.add('is-holding');
+        drag.holdTimer = setTimeout(() => _onHold(drag), HIGHLIGHT_HOLD_MS);
         _session.drag = drag;
       }
 
@@ -908,6 +956,7 @@
         drag.lastY = event.clientY;
         drag.lastTime = event.timeStamp;
         drag.travel += Math.abs(delta);
+        if (drag.travel >= TAP_SLOP_PX && drag.holdTimer) _stopHolding(drag);
         _session.velocity = 0.8 * ((delta * CRAWL_DRAG_SENSITIVITY) / elapsedMs) + 0.2 * _session.velocity;   // smoothed px/ms for the fling
         _session.offset = scrollPhysics.dragged(_session.offset, delta * CRAWL_DRAG_SENSITIVITY, _range(_session));
         _tick(delta);
@@ -918,9 +967,9 @@
         const drag = _session && _session.drag;
         if (!drag || drag.pointerId !== event.pointerId) return;
         _session.drag = null;
-        clearTimeout(drag.holdTimer);
+        _stopHolding(drag);
         if (event.timeStamp - drag.lastTime > 80) _session.velocity = 0;   // finger rested before lifting: no fling
-        if (event.type === 'pointerup' && drag.travel < CRAWL_TAP_SLOP_PX && !drag.didHold) _onTap(drag.startX, drag.startY);
+        if (event.type === 'pointerup' && drag.travel < TAP_SLOP_PX && !drag.didHold) _onTap(drag.startX, drag.startY);
       }
 
       /** Wheel and trackpad scroll with the same rubber band at the ends. */
@@ -936,6 +985,7 @@
       function mount({ book, chapter, verses, version, highlightedVerses, onToggleHighlight, onStarsTap, speed, isPlaying, onFinished, onPlayingChange }) {
         stop();
         const text = _text(book, chapter, verses, version, highlightedVerses);
+        scripture.joinHighlights(text.querySelectorAll('.crawl__verse'));
         const stage = el('div', { class: 'crawl', role: 'region', 'aria-label': `${book.name} ${chapter}` }, el('div', { class: 'crawl__plane' }, text));
         stage.addEventListener('pointerdown', _onPointerDown);
         stage.addEventListener('pointermove', _onPointerMove);
@@ -1049,7 +1099,7 @@
       function open() {
         const state = store.get();
         showDialog('SETTINGS', _sizeRow(state), _effectRow(state), _hapticsRow(state), _continueRow(state),
-          el('p', { class: 'dialog__note', text: 'Highlight: tap a verse while reading. In the crawl, tap a verse to pause, then tap it to highlight (or hold one any time). Tap the stars for full screen; drag to scrub.' }),
+          el('p', { class: 'dialog__note', text: 'Highlight: hold a verse for 2 seconds (it fills in as you hold); hold again to remove. Highlighted neighbours join into one. In the crawl, tap a verse to pause or play, tap the stars for full screen, drag to scrub.' }),
           el('div', { class: 'dialog__row' }, el('span', { text: 'TRANSLATIONS' }),
             VERSIONS.map(version => el('p', { class: 'dialog__note', text: version.credit }))),
           el('p', { class: 'dialog__note', text: 'Fonts: Orbitron and Exo 2, SIL Open Font License 1.1. Everything is inside this one file and works offline.' }));
@@ -1153,6 +1203,7 @@
         const key = highlights.keyOf(bookId, chapter, verse);
         const list = highlights.toggled(store.get().highlights, key);
         store.update({ highlights: list });
+        haptics.tick();
         return list.includes(key);
       }
 
@@ -1306,6 +1357,7 @@
 
     /** iOS Safari ignores user-scalable=no, so its own pinch gesture is cancelled here. */
     document.addEventListener('gesturestart', (event) => event.preventDefault());
+    document.documentElement.style.setProperty('--highlight-hold', `${HIGHLIGHT_HOLD_MS}ms`);
     colorClock.start();
     starfield.start();
     topTap.install();
