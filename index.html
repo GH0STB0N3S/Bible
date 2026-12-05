@@ -319,7 +319,7 @@
       push: 0.06,                            // how far stars fly outward per frame at full warp (share of their distance from the vanishing point)
       trail: 0.35,                           // streak length at full warp, share of the star's distance from the vanishing point
     });
-    const CRAWL_VANISHING_POINT = Object.freeze({ x: 0.5, y: 0 });   // matches the crawl's perspective-origin (50% 0%)
+    const CRAWL_VANISHING_POINT = Object.freeze({ x: 0.5, y: 0.5 });   // hyperspace streams from straight ahead, like the films
     const READER_VANISHING_POINT = Object.freeze({ x: 0.5, y: 0.5 });
     const SCROLL_PHYSICS = Object.freeze({   // the crawl's drag feel, tuned to match iOS scroll views
       friction: 0.95,                        // velocity kept per 16 ms after a fling
@@ -646,7 +646,7 @@
           const angle = Math.random() * Math.PI * 2;
           const distance = Math.random() * Math.min(_width, _height) * 0.15;
           star.x = originX + Math.cos(angle) * distance;
-          star.y = originY + Math.abs(Math.sin(angle)) * distance;   // the origin sits on the top edge in the crawl
+          star.y = originY + Math.sin(angle) * distance;
           return;
         }
         const tail = WARP.trail * _warp;
